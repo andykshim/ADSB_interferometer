@@ -110,6 +110,9 @@ HOST post-processing (sparse)
 - The U55C part (`xcu55c-fsvh2892-2L-e`) isn't in the Workflow Advisor list → use a nearby Virtex UltraScale+ HBM part for estimates.
 - Can `.xo` packaging be done on Windows, so only the final link runs on Linux?
 - Remaining weak-message misses: tune the threshold? Add 1-bit error correction?
+- **Throughput target / kernel clock.** The U55C platform default is 300 MHz, but lower is allowed (`--kernel_frequency`).
+  The single-stage HDL Coder core closes at ~100 MHz (~40× real time; full 3.3 h dataset ≈ 5 min per kernel).
+  Candidate goal: "at least as fast as storage can deliver" → pipeline to 300 MHz, or run 2–3 instances at 100 MHz.
 
 ## Work plan
 
@@ -123,9 +126,9 @@ HOST post-processing (sparse)
 | 5 | MATLAB float detector + phase (`phase_engine.m`) | Done: 94% of golden, 0.47° median |
 | 5b | Lane experiment (`lane_experiment.m`) | Done: 8 lanes (4+4) |
 | 5c | Full streaming pipeline in MATLAB (`adsb_pipeline.m`) | Done (float, 20 s): 87.3% of golden + 76 extra, phase 0.46° median |
-| 5d | ROM lane weights + fixed point + bit-exact test vectors | **Next** |
-| 6 | HDL Coder → HDL sim vs vectors → Vivado synth estimate | |
-| 7 | Wrapper (HLS data mover + control) → Vitis link + hw_emu (Linux server) | |
+| 5d | ROM lane weights + fixed point + bit-exact test vectors | Done: integer model = float model (527/527 records) |
+| 6 | HDL Coder → HDL sim vs vectors → Vivado synth estimate | Done: xsim bit-exact; P&R meets 100 MHz, ~2% LUTs (`vivado/synth.tcl`) |
+| 7 | Wrapper (HLS data mover + control) → Vitis link + hw_emu (Linux server) | **Next** |
 | 8 | Host app (pyxrt) → run on U55C → compare with golden | |
 | 9 | Evaluation: accuracy, throughput (Python vs C vs FPGA), resources | |
 | 10 | (Optional) MJPEG `jpegDec`, video cross-check | Blocked on prof |

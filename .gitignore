@@ -4,3 +4,4 @@ matlab/results/*
 analysis/results/
 analysis/explore/*.png
 __pycache__/
+matlab/codegen/

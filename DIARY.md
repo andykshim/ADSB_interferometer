@@ -62,3 +62,43 @@
 - `matlab/adsb_pipeline.m`: full streaming float pipeline (detector, 8 lanes, bit-serial CRC, phase). No delay line needed (lanes only read data bits, from 8 µs on). Works first run. 5 s: 527 records, 86.8% golden, +20 extra, phase 0.47° median.
 - Next: lane weights → ROM (mod-12 pattern), fixed point, test vectors.
 - Pipeline 20 s: 2,007 records, 87.3% of golden (1,931/2,211) + 76 not in golden; phase median 0.46°, p95 2.5°. All 2,007 match lane_experiment 4+4 (2,048; the 41 difference is from the different detector window).
+
+## 2026-12-14 (integer / HDL-ready model)
+- Insight: everything can be exact integers. Inputs are 12-bit ints, and all lane boundaries are multiples of 0.1 sample, so half-bit weights are integer tenths 0–10. The pattern repeats every 12 samples (= 10 half-bits) → per-lane 12-entry ROM (`matlab/lane_rom.m`, via `coder.const`).
+- `matlab/adsb_pipeline_hdl.m`: integer version with ROM lanes, p/q counters (r mod 12, r div 12) instead of division. Bit widths documented in the header (trim later).
+- Bugs on the way: (1) CRC poly typed as decimal from memory → 0xFFF009 → zero records. Fixed (16774153 = 0xFFF409). (2) Test script: `[uint32, int64, ...]` concatenation casts to uint32 → negative accumulators became 0. Model fine.
+- Float model is the *inexact* one at 15 exact-boundary cases (1.2 not exact in binary) → the integer model is now the reference.
+- 5 s: 527/527 records identical (onset, lane, message bits). Accumulator recheck pending.
+- MATLAB runs the integer model ~4× slower than float (~110 µs/sample). Use short windows for test vectors.
+- Rerun: 527/527 identical incl. all accumulators → **integer model = float model exactly** (except the 15 float boundary cases, none hit here).
+- HDL Coder (`matlab/gen_hdl.m`, `tb_adsb_pipeline_hdl.m`): Verilog generated first try, 0 errors (5 warnings: per-lane state kept in registers, not RAM, which is intended). 2,449-line `adsb_pipeline_hdl.v` + self-checking TB.
+- ⚠ The TB vector files contain raw IQ → added `matlab/codegen/` to .gitignore.
+- **Vivado xsim (2024.1, Windows copy at C:\Users\andyk\ie497_sim): TEST COMPLETED (PASSED)**, 120k cycles / 50 ms / 9 msgs, bit-exact vs MATLAB. (113 $fclose warnings at TB end are cosmetic.)
+- Synth (U55C part, OOC): 27.8k LUTs (2.1%), 2k FF, 40 DSP, 0 BRAM. Single-stage core ≈ 100 MHz (WNS −6.5 ns at 300 MHz). 300 MHz = U55C platform default, not a requirement → throughput target added to open questions.
+- P&R at 100 MHz on U55C: **timing met** (WNS +0.06 ns, crit path 9.9 ns, 33 logic levels). 28k LUT (2.15%), 2k FF, 40 DSP. Critical path: L1 magnitude → DSP weight multiply → half-bit energy add → eA>eB compare → indexed write into 112-bit bits reg, all in one cycle. Pipelining ideas: register m / weighted product, constant-weight shift-add instead of DSP, shift register instead of indexed bit write, finalize one cycle late.
+
+## 2026-12-15 (how to build: MATLAB → Verilog → sim → P&R)
+Ran from WSL; the tools themselves rrn on Windows
+
+**1. MATLAB → Verilog + test bench** (runs `gen_hdl.m`; output in `matlab/codegen/adsb_pipeline_hdl/hdlsrc/`)
+```bash
+cd /mnt/c/Users && "/mnt/c/Program Files/MATLAB/R2026b/bin/matlab.exe" -batch \
+  "cd('\\\\wsl.localhost\\Ubuntu-20.04\\home\\andyk\\IE497\\matlab'); gen_hdl"
+```
+
+**2. Simulate in xsim** (copied to C: first). Pass = `TEST COMPLETED (PASSED)`; ignore the `$fclose` warnings.
+```bash
+HDL=/home/andyk/IE497/matlab/codegen/adsb_pipeline_hdl/hdlsrc
+mkdir -p /mnt/c/Users/andyk/ie497_sim && cp -r $HDL/. /mnt/c/Users/andyk/ie497_sim/
+cd /mnt/c/Users/andyk/ie497_sim && cmd.exe /c "cd /d C:\\Users\\andyk\\ie497_sim && C:\\Xilinx\\Vivado\\2024.1\\bin\\xvlog.bat adsb_pipeline_hdl.v adsb_pipeline_hdl_tb.v && C:\\Xilinx\\Vivado\\2024.1\\bin\\xelab.bat -debug off adsb_pipeline_hdl_tb -s sim && C:\\Xilinx\\Vivado\\2024.1\\bin\\xsim.bat sim -R"
+grep -E "PASSED|FAILED" xsim.log
+```
+
+**3. Synth + place & route** (~25 min). Met timing if `WNS` ≥ 0. Reports: `util_impl.rpt`, `timing_impl.rpt`, `paths_impl.rpt`.
+```bash
+HDL=/home/andyk/IE497/matlab/codegen/adsb_pipeline_hdl/hdlsrc
+mkdir -p /mnt/c/Users/andyk/ie497_synth && cp $HDL/adsb_pipeline_hdl.v /home/andyk/IE497/vivado/synth.tcl /mnt/c/Users/andyk/ie497_synth/
+cd /mnt/c/Users/andyk/ie497_synth && cmd.exe /c "cd /d C:\\Users\\andyk\\ie497_synth && C:\\Xilinx\\Vivado\\2024.1\\bin\\vivado.bat -mode batch -nojournal -log vivado.log -source synth.tcl"
+grep "^WNS" vivado.log
+```
+Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.333 = 300 MHz).
