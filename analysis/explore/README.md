@@ -1,9 +1,14 @@
 # explore/
 
-Learning and sanity checks. Not part of the pipeline.
+Experiments and sanity checks, in the order they were done. Not part of the pipeline. Each folder's README says why it was run and what it found.
 
-| Script | Figure | Shows |
-|---|---|---|
-| `coherence_check.py RX1 RX2 [start_s dur_s out.png]` | `coherence_pair1.png` | rx1/rx2 are phase-coherent: 0 lag, ρ≈0.92, stable phase within each burst |
-| `one_message.py RX1 out.png` | `one_message.png` | Hand-decodes one ADS-B message: raw IQ → preamble → bits → CRC. Per-channel phase drifts |
-| `phase_cancel.py RX1 RX2 START_SAMPLE out.png` | `phase_cancel.png` | The drift cancels in rx1·conj(rx2): flat at −89° ±5° for A313BF |
+| Folder | Question |
+|---|---|
+| `coherence_check/` | Are rx1 and rx2 in step? |
+| `one_message/` | How does one ADS-B message decode by hand? |
+| `phase_cancel/` | Is the phase difference between antennas steady? |
+| `beamforming/` | Does combining the antennas by phase before decoding find more messages? |
+| `hw_sweep/` | Which threshold, phase shifts and start times should the FPGA use? |
+| `alpha_max_beta_min/` | Which signal-strength formula should the FPGA use? |
+
+`hw_sweep/` reuses code from `beamforming/`, and `alpha_max_beta_min/` reuses both.

@@ -2,6 +2,6 @@ instructions.md
 adsb/*
 matlab/results/*
 analysis/results/
-analysis/explore/*.png
+analysis/explore/**/*.png
 __pycache__/
 matlab/codegen/

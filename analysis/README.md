@@ -4,7 +4,7 @@ Python software reference for the ADS-B beamforming project (see ../ARCHITECTURE
 
 | Folder | What's in it |
 |---|---|
-| `explore/` | One-off learning and sanity-check scripts, with their figures |
+| `explore/` | Experiments and sanity checks, one folder each, with a README on why and what was found |
 | `decoder/` | Main pipeline: IQ pair → per-message CSV (ICAO, position, phase) |
 | `plots/` | Plotting scripts that read decoder CSVs |
 | `results/` | Decoder outputs (CSVs) and the plots made from them |

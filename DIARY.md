@@ -14,13 +14,13 @@
 - TODO: check whether MATLAB-to-HLS supports Vitis HLS.
 
 ## 2026-12-14
-- Coherence check (`analysis/explore/coherence_check.py`): rx1/rx2 are coherent. 0 lag, ρ≈0.92, ~2.7° in-burst drift.
+- Coherence check (`analysis/explore/coherence_check/coherence_check.py`): rx1/rx2 are coherent. 0 lag, ρ≈0.92, ~2.7° in-burst drift.
 - Created ARCHITECTURE.md and DIARY.md.
 - Next: Python decoder (pyModeS) → per-aircraft phase → calibration.
 - Reminder: did prof reply? Need receiver location + antenna geometry for step 4.
-- Hand-decoded one ADS-B msg (`analysis/explore/one_message.py` → `one_message.png`): ICAO A313BF, DF17 TC11, CRC ok. Demod = preamble + 1st-vs-2nd half per µs.
+- Hand-decoded one ADS-B msg (`analysis/explore/one_message/one_message.py` → `one_message.png`): ICAO A313BF, DF17 TC11, CRC ok. Demod = preamble + 1st-vs-2nd half per µs.
 - Note: single-channel phase drifts (~200°/msg, Tx freq offset) → only rx1·conj(rx2) is meaningful.
-- `analysis/explore/phase_cancel.py` → `phase_cancel.png`: per-channel drift ~170°/msg, rx1·conj(rx2) flat at −89° ±5° for A313BF. Cancellation confirmed.
+- `analysis/explore/phase_cancel/phase_cancel.py` → `phase_cancel.png`: per-channel drift ~170°/msg, rx1·conj(rx2) flat at −89° ±5° for A313BF. Cancellation confirmed.
 - Installed pyModeS 3.7 (v3 API: `pyModeS.decode` / `PipeDecoder`; v2 `pms.adsb.*` is gone).
 - `analysis/decoder/decode_pair.py`: chunk → CSV (ICAO, alt, lat/lon, phase, rho, SNR). Chunk 1: 29.8k bursts → 3,636 DF17 from 53 aircraft, 908 with position, ~50 s runtime.
 - ⚠ Finding: per-aircraft phase forms smooth tracks wrapping 360° every 8–15 s (A313BF ≈ 8 wraps/104 s) → **antenna baseline is several meters, not λ/2**. Wide-baseline interferometer: AoA is ambiguous, resolve with tracking + ADS-B positions. Stationary source ABB5BF flat at ~110° → hardware stable.
@@ -102,3 +102,78 @@ cd /mnt/c/Users/andyk/ie497_synth && cmd.exe /c "cd /d C:\\Users\\andyk\\ie497_s
 grep "^WNS" vivado.log
 ```
 Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.333 = 300 MHz).
+
+## 2026-12-15 (beamforming before decoding)
+- Prof: U55Cs in hft01/02/03/05, hft06 likely for compiling (access to be enabled). Wants beamforming *before* decode (not just AoA) + a look at successive interference cancellation (SIC). Antennas are all monopoles. "Run experiments to see what's possible."
+- `analysis/explore/beamforming/beamform_experiment.py` (Python only): 4 recordings × 20 s, same bursts and decoder for every method. Messages vs simple sum |rx1|+|rx2| (13,625 at threshold 4×):
+  - Measured phase +4.4%, measured phase + weights +6.9%
+  - Superset of fixed shifts: 2 → +3.0%, **4 → +10.2%**, 8 → +12.5%, 16 → +13.7%. 8 + simple sum → +12.8%
+  - Hybrid (3 of the 8 shifts nearest the measured phase) +9.5%
+  - ⚠ Control: 8 simple sums with different rx1:rx2 weights, **no phase** → +7.9%. So much of the gain could come from extra tries, not phase. 8 shifts + 8 weights → +15.4%.
+- Gain is mostly in weak messages (weakest quarter about +17–21% with 8 shifts, strongest about +5–6%).
+- False decodes: 0 in 543k attempts on time-reversed bursts.
+- **Threshold matters more:** 6× → 4× alone = +36–41% messages (2 recordings). Host-set register, but retest in the MATLAB model (more noise triggers, one burst at a time).
+- Limits: 51 start offsets here vs 8 HW lanes; bursts still detected on the simple sum.
+- Next: lower thresholds, HW-like lanes, then overlap/SIC.
+- **HW-style sweep** (`analysis/explore/hw_sweep/hw_sweep.py` + `hw_sweep_report.py`): FPGA's own detector, L1 and integer lanes in Python. Validated: 2,006 of MATLAB's 2,007 records (20 s, 6×), none extra. Threshold × combining × start times; 3 recordings to choose, 3 to check (20 s each, all Dec 9).
+  - Gains below are on the 3 check recordings vs the current design (6×, simple sum, 4+4 lanes = 6,860 msgs).
+  - Threshold 6× → 3×, nothing else changed: **+51%**. Gains flatten at ~3×; 2.5× is no better for the simple sum.
+  - 3×, simple sum, 4 lanes (4 decoders): +48%. The shifted −2.4 lanes add little → drop them.
+  - **3×, 4 shifts × 4 lanes (16 decoders): +69%** ← proposed. 3×, 8 shifts × 4 lanes (32): +76%. 4 shifts × 8 lanes (32): +74%.
+  - 90° shifts need no multipliers (swap/negate I and Q); 45° shifts do.
+  - At 3× the detector is busy ~18–22% of the time (vs ~8–11% at 6×), so noise triggers aren't a problem here.
+  - Next: add to the MATLAB model, check it against this sweep, regenerate Verilog, re-run timing. Then overlap/SIC.
+- **Re-picked start times** beat the original 4+4: at 3×, 4 shifts, |I|+|Q|: 3 lanes +63%, 4 original +69%, **6 re-picked (−0.3 −0.7 0.1 0.9 −3.1 −0.9) +76%**, 8 original +74%.
+- **Signal strength formula** (`analysis/explore/alpha_max_beta_min/alpha_max_beta_min_test.py`): max + r·min, r = 0…1, vs exact. Only r = β/α matters (strengths are only compared). Check recordings, 3×, 4 shifts, 6 re-picked lanes, used in decoder + detector:
+  - Messages relative to today's |I|+|Q|:
+
+    | β/α | Decoder only | Decoder + detector |
+    |---|---|---|
+    | 1 (today's \|I\| + \|Q\|) | baseline | baseline |
+    | 0 (max only) | +0.1% | −0.4% |
+    | 1/4 | +2.6% | +3.5% |
+    | **3/8** | **+3.3%** | **+4.3%** |
+    | 1/2 | +3.0% | +4.0% |
+    | 5/8 | +2.7% | +3.7% |
+    | 3/4 | +2.2% | +2.9% |
+    | Exact | +3.3% | +4.5% |
+
+  - **DECIDED: strength = max + 3/8·min from here on, in decoder and detector.** Built as max + min/4 + min/8 (no multiplier). Fallback if timing is tight: 1/2 (one adder less).
+  - The textbook α = 0.96043, β = 0.39782 has ratio 0.4142 (not tested). One DSP, or ~3 adders in logic vs 1 for 3/8; at most ~0.2 points left to gain vs exact.
+  - Proposed design now: 3×, 4 shifts, 6 lanes, max + 3/8·min = 24 decoders, +83% over the current design (choosing recordings +73%).
+- Reorganized `analysis/explore/`: one folder per experiment, each with a README (why, found, how to run). `hw_mag_sweep.py` → `alpha_max_beta_min/alpha_max_beta_min_test.py`.
+- **DECIDED: threshold = 3×.**
+- **Final sweep, all with max + 3/8·min at 3×** (supersedes the |I|+|Q| sweep numbers above). Scored on 4 recordings used in no earlier sweep; start times picked on 3 others:
+
+  | Combining | Start times | Decoders | Messages | vs baseline |
+  |---|---|---|---|---|
+  | Simple sum | original 8 | 8 | 14,469 | baseline |
+  | Simple sum | original 4 | 4 | 14,078 | −2.7% |
+  | Simple sum | best 6 | 6 | 14,580 | +0.8% |
+  | Simple sum | best 8 | 8 | 15,146 | +4.7% |
+  | 4 shifts | best 3 | 12 | 15,647 | +8.1% |
+  | 4 shifts | original 4 | 16 | 16,095 | +11.2% |
+  | **4 shifts** | **best 6** | **24** | **16,787** | **+16.0%** |
+  | 4 shifts | original 8 | 32 | 16,609 | +14.8% |
+  | 4 shifts | best 8 | 32 | 17,255 | +19.3% |
+  | 8 shifts | original 4 | 32 | 16,714 | +15.5% |
+  | 8 shifts | best 6 | 48 | 17,448 | +20.6% |
+  | 8 shifts | best 8 | 64 | 17,866 | +23.5% |
+
+  - Total vs the original design (|I|+|Q|, 6×, simple sum, 8 start times): 8,729 → 16,787 = **+92%** (+75% to +122% per recording). Of that, 8,729 → 14,469 is threshold + strength formula.
+  - Best six start times with 3/8: −0.3 −0.7 0.1 0.9 −0.9 −3.1 (same six as before).
+  - Proposed: 4 shifts × 6 start times (24 decoders). To confirm, then MATLAB. Still one morning of data only: check on Dec 8.
+
+## 2026-12-15 (MATLAB built-in modules)
+- **MathWorks HDL ADS-B receiver: looked at it, not using it.** ([page](https://www.mathworks.com/help/hdlcoder/ug/airplane-tracking-with-adsb-captured-data-hdl.html))
+  - Built for 4 MHz (exactly 4 samples/bit). Ours is 2.4 MHz (2.4/bit), so data would need 5/3 resampling, which adds no information and cuts FPGA throughput to 60%.
+  - Single I/Q stream and one timing estimate; no antenna combining described. That's the part we need.
+  - Not worth running as a comparison either: lots of setup (Communications Toolbox, Simulink model, threshold tuning) and unfair at 2.4 MHz. Better baselines: Python reference decoder and our original design.
+  - Useful takeaways: its strength formula is max + 0.4·min (backs up our 3/8); pipelined, it reaches 251 MHz on a Zynq (1,655 LUTs, but a much simpler design).
+- **Beamforming modules: none needed for the main decoder.** 4 fixed shifts are just swap/negate I and Q.
+- **MVDR plan: for overlapping messages only.** ([page](https://www.mathworks.com/help/dsphdl/ug/fixed-point-hdl-optimized-mvdr-beamformer.html))
+  - MVDR = listen towards one signal while cancelling another. With no interferer it reduces to "measured phase + weights", already tested: +6.9% vs +10.2% for 4 fixed shifts.
+  - It needs the phase/amplitude difference between antennas, not a compass bearing. We can measure that from the burst, but only after it starts (so it needs a short buffer).
+  - Two antennas can cancel one interferer.
+  - Steps: (1) Python overlap experiment: measure the strong message's phase, cancel it, try to decode the weak one; made-up overlaps first, then the real ones (bursts in 092300 and 112800 that gave 2 different messages). Compare with SIC (rebuild and subtract) and a no-removal control. (2) Only if it helps: look at the MathWorks MVDR block for hardware, or run it on the host for suspected overlaps.
+- Order: build the pipelined 24-decoder version first, then the overlap experiment.

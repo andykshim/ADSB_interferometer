@@ -53,7 +53,10 @@ inter-antenna phase, which gives the angle of arrival (AoA).
 |---|---|---|
 | What runs on the FPGA | **Full per-sample pipeline**: detect → timing lanes → demod → CRC → phase → records | The host must not rescan the samples. CRC is a principled on-chip filter. 2 GB in → ~100s of KB out per chunk |
 | Detector | L1 magnitude `|I1|+|Q1|+|I2|+|Q2|` > host threshold; close on 5 µs silence or at 120 µs; emit if ≥ 60 µs; **no preamble qualifier** | Qualifier at ≥3 dropped weak msgs (86% → 94% without it) |
+| Signal strength (next version) | **max(\|I\|,\|Q\|) + 3/8·min(\|I\|,\|Q\|)** in decoder and detector; replaces L1 (not in the MATLAB model yet) | +4.3% messages vs L1, within 0.2 points of exact; one extra adder, no multiplier |
 | Timing lanes | **8 = 4 lanes over −1.1…+0.5 samples from onset + the same 4 shifted −2.4** | 95% of dense-search decodes; the shifted set catches triggers on preamble pulse 2 |
+| Detection threshold (next version) | **3×** the median strength (was 6×) | Gains level off around 3×; detector still only ~20% busy |
+| Phase shifts × start times (next version, **proposed**) | 4 shifts (0/90/180/270°) × 6 start times (−0.9 −0.7 −0.3 0.1 0.9 −3.1) = 24 decoders; keep any that passes CRC | +16% messages vs simple sum with 8 start times; 90° shifts need no multipliers |
 | Demod | Box-integrated half-bit energies with fixed per-lane weights (repeat every 12 samples) | Constants only, no interpolation hardware |
 | Throughput | 1 sample/clock (~300 MHz ≈ 125× real time). Scale with multiple kernel instances on separate chunks | Disk/PCIe already ≈ 1 sample/clock; a wide datapath complicates control |
 | Threshold | Host-set register per chunk (6 × median L1 noise) | Simpler than on-chip noise tracking |
