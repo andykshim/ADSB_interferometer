@@ -53,10 +53,10 @@ inter-antenna phase, which gives the angle of arrival (AoA).
 |---|---|---|
 | What runs on the FPGA | **Full per-sample pipeline**: detect → timing lanes → demod → CRC → phase → records | The host must not rescan the samples. CRC is a principled on-chip filter. 2 GB in → ~100s of KB out per chunk |
 | Detector | L1 magnitude `|I1|+|Q1|+|I2|+|Q2|` > host threshold; close on 5 µs silence or at 120 µs; emit if ≥ 60 µs; **no preamble qualifier** | Qualifier at ≥3 dropped weak msgs (86% → 94% without it) |
-| Signal strength (next version) | **max(\|I\|,\|Q\|) + 3/8·min(\|I\|,\|Q\|)** in decoder and detector; replaces L1 (not in the MATLAB model yet) | +4.3% messages vs L1, within 0.2 points of exact; one extra adder, no multiplier |
+| Signal strength (`adsb_beamform_pipe.m`) | **max(\|I\|,\|Q\|) + 3/8·min(\|I\|,\|Q\|)** in decoder and detector; replaces L1 (in `adsb_beamform_pipe.m`) | +4.3% messages vs L1, within 0.2 points of exact; one extra adder, no multiplier |
 | Timing lanes | **8 = 4 lanes over −1.1…+0.5 samples from onset + the same 4 shifted −2.4** | 95% of dense-search decodes; the shifted set catches triggers on preamble pulse 2 |
-| Detection threshold (next version) | **3×** the median strength (was 6×) | Gains level off around 3×; detector still only ~20% busy |
-| Phase shifts × start times (next version, **proposed**) | 4 shifts (0/90/180/270°) × 6 start times (−0.9 −0.7 −0.3 0.1 0.9 −3.1) = 24 decoders; keep any that passes CRC | +16% messages vs simple sum with 8 start times; 90° shifts need no multipliers |
+| Detection threshold (`adsb_beamform_pipe.m`) | **3×** the median strength (was 6×) | Gains level off around 3×; detector still only ~20% busy |
+| Phase shifts × start times (`adsb_beamform_pipe.m`) | 4 shifts (0/90/180/270°) × 6 start times (−0.9 −0.7 −0.3 0.1 0.9 −3.1) = 24 decoders; keep any that passes CRC | +16% messages vs simple sum with 8 start times; 90° shifts need no multipliers |
 | Demod | Box-integrated half-bit energies with fixed per-lane weights (repeat every 12 samples) | Constants only, no interpolation hardware |
 | Throughput | 1 sample/clock (~300 MHz ≈ 125× real time). Scale with multiple kernel instances on separate chunks | Disk/PCIe already ≈ 1 sample/clock; a wide datapath complicates control |
 | Threshold | Host-set register per chunk (6 × median L1 noise) | Simpler than on-chip noise tracking |
@@ -114,6 +114,7 @@ HOST post-processing (sparse)
 - Can `.xo` packaging be done on Windows, so only the final link runs on Linux?
 - Remaining weak-message misses: tune the threshold? Add 1-bit error correction?
 - **Throughput target / kernel clock.** The U55C platform default is 300 MHz, but lower is allowed (`--kernel_frequency`).
+  **Update 2026-12-16: the pipelined beamforming core meets 300 MHz on its own (125× real time); the wrapper still has to.**
   The single-stage HDL Coder core closes at ~100 MHz (~40× real time; full 3.3 h dataset ≈ 5 min per kernel).
   Candidate goal: "at least as fast as storage can deliver" → pipeline to 300 MHz, or run 2–3 instances at 100 MHz.
 
@@ -131,6 +132,7 @@ HOST post-processing (sparse)
 | 5c | Full streaming pipeline in MATLAB (`adsb_pipeline.m`) | Done (float, 20 s): 87.3% of golden + 76 extra, phase 0.46° median |
 | 5d | ROM lane weights + fixed point + bit-exact test vectors | Done: integer model = float model (527/527 records) |
 | 6 | HDL Coder → HDL sim vs vectors → Vivado synth estimate | Done: xsim bit-exact; P&R meets 100 MHz, ~2% LUTs (`vivado/synth.tcl`) |
+| 6b | Pipelined beamforming core (`matlab/adsb_beamform_pipe.m`, 24 decoders) | Done: identical to Python sweep, xsim bit-exact, P&R meets 300 MHz with <1% of LUTs |
 | 7 | Wrapper (HLS data mover + control) → Vitis link + hw_emu (Linux server) | **Next** |
 | 8 | Host app (pyxrt) → run on U55C → compare with golden | |
 | 9 | Evaluation: accuracy, throughput (Python vs C vs FPGA), resources | |

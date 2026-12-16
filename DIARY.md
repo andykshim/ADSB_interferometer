@@ -177,3 +177,21 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
   - Two antennas can cancel one interferer.
   - Steps: (1) Python overlap experiment: measure the strong message's phase, cancel it, try to decode the weak one; made-up overlaps first, then the real ones (bursts in 092300 and 112800 that gave 2 different messages). Compare with SIC (rebuild and subtract) and a no-removal control. (2) Only if it helps: look at the MathWorks MVDR block for hardware, or run it on the host for suspected overlaps.
 - Order: build the pipelined 24-decoder version first, then the overlap experiment.
+- Prof: will try a 4 MHz capture; also interested in much higher rates, possibly from a LimeSDR (need to know: 2 receive channels?). 12 MHz is handy: divides evenly into 4 and 2.4. Open question to prof: deliverable = beamforming gains only, or also spoofing detection (needs receiver location; antenna spacing/orientation helps)?
+
+## 2026-12-16 (pipelined beamforming core: meets 300 MHz)
+- `matlab/adsb_beamform_hdl.m`: 24 decoders (4 shifts × 6 start times), max + 3/8·min, no pipelining. 20 s: **3,427/3,427 records identical to the Python sweep** (burst, winning decoder, bits). `run_beamform_hdl.m` (compiled MEX, seconds instead of hours) + `check_beamform.py`.
+- `matlab/adsb_beamform_pipe.m`: same design in 16 pipeline stages, one sample per clock. All 3,427 records identical in every field. Also leaner: one running difference per decoder, shift register for bits, exact-size fixed-point types.
+- Verilog (`gen_beamform_hdl.m`, 5 ms test bench with 7 messages): **xsim PASSED**. ⚠ All 7 were won by the 0° shift; add a test window where other shifts win.
+- Place & route on the U55C part (`vivado/synth_beamform.tcl -tclargs PERIOD_NS`, ~16 min each), core only:
+
+  | | Original (8 decoders) | Beamforming (24 decoders) |
+  |---|---|---|
+  | 100 MHz | met, +0.06 ns slack | met, +4.10 ns |
+  | 300 MHz | failed, −6.5 ns | **met, +0.495 ns** (~350 MHz possible) |
+  | LUTs | 28k (2.15%) | **11.6k (0.89%)** |
+  | Registers / DSPs | 2k / 40 | 8.7k / 8 |
+
+- 300 MHz = 125× real time at 2.4 MSPS for one core. Slowest path now: weight × strength (stage 9), mostly wiring.
+- Not covered yet: I/O paths and the wrapper (HBM, AXI) aren't in these numbers; nothing run on a card.
+- Next: test window with other shifts, then 32 decoders or the wrapper; overlap experiment.
