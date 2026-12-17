@@ -31,7 +31,7 @@
 ## 2026-12-14 (hardware path)
 - MATLAB R2026b (Windows) callable from WSL in batch mode. Toolboxes: HDL Coder, Fixed-Point Designer, MATLAB Coder, Simulink. **No** DSP/DSP HDL/Signal/Phased/Stats toolboxes. Vivado + Vitis HLS 2024.1 in C:\Xilinx.
 - HW scope decision (proposed): FPGA = streaming phase engine (burst gate + Σ rx1·conj(rx2)); demod/CRC/position stay on host. Stage 2 = demod+CRC on chip, Stage 3 = CORDIC atan2.
-- `matlab/phase_engine.m` (float, HDL-style). v1 matched 76%: single noise samples opened windows. +preamble qualifier → 85%. +gap close (3.3 µs) and min length 60 µs → **99.4% matched, median phase err 0.67°**.
+- `matlab/early_experiments/phase_engine.m` (float, HDL-style). v1 matched 76%: single noise samples opened windows. +preamble qualifier → 85%. +gap close (3.3 µs) and min length 60 µs → **99.4% matched, median phase err 0.67°**.
 - Reminder: MATLAB sample loop ≈ 7 µs/sample (5 s of data ≈ 80 s).
 - Next: fixed-point types → HDL Coder codegen → Vivado synth estimate (nearby VU+ part).
 
@@ -59,19 +59,19 @@
 - Lane experiment (qualifier off): even spacing plateaus at ~90% of dense; **4 lanes + same 4 shifted −2.4 samples → 95%** (weak msgs trigger on preamble pulse 2). **Decision: 8 lanes (4+4).** HW-style decode recovers 88.6% of golden, + finds ~90 golden misses.
 - Possible later gains: tune the threshold, 1-bit error correction.
 - Rewrote ARCHITECTURE.md: signal facts, design-decision table, end-to-end flow, prof Q2 (beamforming = interferometric AoA?).
-- `matlab/adsb_pipeline.m`: full streaming float pipeline (detector, 8 lanes, bit-serial CRC, phase). No delay line needed (lanes only read data bits, from 8 µs on). Works first run. 5 s: 527 records, 86.8% golden, +20 extra, phase 0.47° median.
+- `matlab/original/adsb_pipeline.m`: full streaming float pipeline (detector, 8 lanes, bit-serial CRC, phase). No delay line needed (lanes only read data bits, from 8 µs on). Works first run. 5 s: 527 records, 86.8% golden, +20 extra, phase 0.47° median.
 - Next: lane weights → ROM (mod-12 pattern), fixed point, test vectors.
 - Pipeline 20 s: 2,007 records, 87.3% of golden (1,931/2,211) + 76 not in golden; phase median 0.46°, p95 2.5°. All 2,007 match lane_experiment 4+4 (2,048; the 41 difference is from the different detector window).
 
 ## 2026-12-14 (integer / HDL-ready model)
 - Insight: everything can be exact integers. Inputs are 12-bit ints, and all lane boundaries are multiples of 0.1 sample, so half-bit weights are integer tenths 0–10. The pattern repeats every 12 samples (= 10 half-bits) → per-lane 12-entry ROM (`matlab/lane_rom.m`, via `coder.const`).
-- `matlab/adsb_pipeline_hdl.m`: integer version with ROM lanes, p/q counters (r mod 12, r div 12) instead of division. Bit widths documented in the header (trim later).
+- `matlab/original/adsb_pipeline_hdl.m`: integer version with ROM lanes, p/q counters (r mod 12, r div 12) instead of division. Bit widths documented in the header (trim later).
 - Bugs on the way: (1) CRC poly typed as decimal from memory → 0xFFF009 → zero records. Fixed (16774153 = 0xFFF409). (2) Test script: `[uint32, int64, ...]` concatenation casts to uint32 → negative accumulators became 0. Model fine.
 - Float model is the *inexact* one at 15 exact-boundary cases (1.2 not exact in binary) → the integer model is now the reference.
 - 5 s: 527/527 records identical (onset, lane, message bits). Accumulator recheck pending.
 - MATLAB runs the integer model ~4× slower than float (~110 µs/sample). Use short windows for test vectors.
 - Rerun: 527/527 identical incl. all accumulators → **integer model = float model exactly** (except the 15 float boundary cases, none hit here).
-- HDL Coder (`matlab/gen_hdl.m`, `tb_adsb_pipeline_hdl.m`): Verilog generated first try, 0 errors (5 warnings: per-lane state kept in registers, not RAM, which is intended). 2,449-line `adsb_pipeline_hdl.v` + self-checking TB.
+- HDL Coder (`matlab/original/gen_hdl.m`, `tb_adsb_pipeline_hdl.m`): Verilog generated first try, 0 errors (5 warnings: per-lane state kept in registers, not RAM, which is intended). 2,449-line `adsb_pipeline_hdl.v` + self-checking TB.
 - ⚠ The TB vector files contain raw IQ → added `matlab/codegen/` to .gitignore.
 - **Vivado xsim (2024.1, Windows copy at C:\Users\andyk\ie497_sim): TEST COMPLETED (PASSED)**, 120k cycles / 50 ms / 9 msgs, bit-exact vs MATLAB. (113 $fclose warnings at TB end are cosmetic.)
 - Synth (U55C part, OOC): 27.8k LUTs (2.1%), 2k FF, 40 DSP, 0 BRAM. Single-stage core ≈ 100 MHz (WNS −6.5 ns at 300 MHz). 300 MHz = U55C platform default, not a requirement → throughput target added to open questions.
@@ -83,7 +83,7 @@ Ran from WSL; the tools themselves rrn on Windows
 **1. MATLAB → Verilog + test bench** (runs `gen_hdl.m`; output in `matlab/codegen/adsb_pipeline_hdl/hdlsrc/`)
 ```bash
 cd /mnt/c/Users && "/mnt/c/Program Files/MATLAB/R2026b/bin/matlab.exe" -batch \
-  "cd('\\\\wsl.localhost\\Ubuntu-20.04\\home\\andyk\\IE497\\matlab'); gen_hdl"
+  "cd('\\\\wsl.localhost\\Ubuntu-20.04\\home\\andyk\\IE497\\matlab\\original'); gen_hdl"
 ```
 
 **2. Simulate in xsim** (copied to C: first). Pass = `TEST COMPLETED (PASSED)`; ignore the `$fclose` warnings.
@@ -180,8 +180,8 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
 - Prof: will try a 4 MHz capture; also interested in much higher rates, possibly from a LimeSDR (need to know: 2 receive channels?). 12 MHz is handy: divides evenly into 4 and 2.4. Open question to prof: deliverable = beamforming gains only, or also spoofing detection (needs receiver location; antenna spacing/orientation helps)?
 
 ## 2026-12-16 (pipelined beamforming core: meets 300 MHz)
-- `matlab/adsb_beamform_hdl.m`: 24 decoders (4 shifts × 6 start times), max + 3/8·min, no pipelining. 20 s: **3,427/3,427 records identical to the Python sweep** (burst, winning decoder, bits). `run_beamform_hdl.m` (compiled MEX, seconds instead of hours) + `check_beamform.py`.
-- `matlab/adsb_beamform_pipe.m`: same design in 16 pipeline stages, one sample per clock. All 3,427 records identical in every field. Also leaner: one running difference per decoder, shift register for bits, exact-size fixed-point types.
+- `matlab/beamform/adsb_beamform_hdl.m`: 24 decoders (4 shifts × 6 start times), max + 3/8·min, no pipelining. 20 s: **3,427/3,427 records identical to the Python sweep** (burst, winning decoder, bits). `run_beamform_hdl.m` (compiled MEX, seconds instead of hours) + `check_beamform.py`.
+- `matlab/beamform/adsb_beamform_pipe.m`: same design in 16 pipeline stages, one sample per clock. All 3,427 records identical in every field. Also leaner: one running difference per decoder, shift register for bits, exact-size fixed-point types.
 - Verilog (`gen_beamform_hdl.m`, 5 ms test bench with 7 messages): **xsim PASSED**. ⚠ All 7 were won by the 0° shift; add a test window where other shifts win.
 - Place & route on the U55C part (`vivado/synth_beamform.tcl -tclargs PERIOD_NS`, ~16 min each), core only:
 
@@ -195,3 +195,11 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
 - 300 MHz = 125× real time at 2.4 MSPS for one core. Slowest path now: weight × strength (stage 9), mostly wiring.
 - Not covered yet: I/O paths and the wrapper (HBM, AXI) aren't in these numbers; nothing run on a card.
 - Next: test window with other shifts, then 32 decoders or the wrapper; overlap experiment.
+- Reorganized `matlab/`: `beamform/` (current design), `original/` (first design, the baseline), `early_experiments/`. Shared `read_iq.m` and `lane_rom.m`, `results/` and `codegen/` stay at the top. See `matlab/README.md` for how to run and build.
+- **Wrapper (`kernel/`, see its README):** HLS reader + Verilog shell around the core + HLS writer. 512-bit records with spare fields, so core changes shouldn't touch it.
+  - Reader/writer: C and RTL co-simulation pass, one sample pair per clock, ~411 MHz estimated. They build to `.xo` on Windows.
+  - Shell + core in xsim on real data: 3 recordings back to back (14 + 6 + 14 messages), with random input gaps and output stalls: every record field matches MATLAB. All 4 shifts win at least one message (closes the earlier test gap).
+  - P&R of shell + core at 300 MHz: **met, +0.53 ns**, 12.2k LUTs (0.94%), 8 DSPs.
+  - ⚠ Pieces tested separately, not yet as one system with HBM.
+- After the `matlab/` move: both designs regenerate identical Verilog, and the 20 s beamforming run gives identical records.
+- Next: package the shell as `.xo`, host program, then link + hardware emulation on the lab server (needs access, Vitis/XRT version, platform name).

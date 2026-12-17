@@ -2,6 +2,7 @@
 % compare its records with the Python golden reference and with lane_experiment's
 % 4+4 decodes (which used the same lanes on separately detected onsets).
 root  = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
+addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
 P     = '20261209T082030.830621876_20261209T082030.830621876_20261209T082214.997288543';
 f1    = fullfile(root, 'adsb', 'dec09', [P '_rx1.dat']);
 f2    = fullfile(root, 'adsb', 'dec09', [P '_rx2.dat']);

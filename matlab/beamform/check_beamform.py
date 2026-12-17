@@ -7,7 +7,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 LANES10 = np.arange(-119, 12, 2)                       # lane pool of hw_sweep.py
 LANE_ORDER = [-3, -7, 1, 9, -9, -31]                   # tenths of a sample; must match LANE_OFF in the model
 COMB = {1: 1, 3: 2, 5: 3, 7: 4}                        # sweep index of s0/s90/s180/s270 -> shift number

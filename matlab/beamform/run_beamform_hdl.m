@@ -1,6 +1,7 @@
 % RUN_BEAMFORM_HDL  Run the 24-decoder model on real data (as compiled MEX) and save its records.
 % Set PIPE = true for the pipelined version (default: the unpipelined reference), DUR_S to change the length. Compare with the Python sweep: check_beamform.py.
 root = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
+addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
 P    = '20261209T082030.830621876_20261209T082030.830621876_20261209T082214.997288543';
 if ~exist('DUR_S', 'var'), DUR_S = 20; end
 if ~exist('PIPE', 'var'), PIPE = false; end

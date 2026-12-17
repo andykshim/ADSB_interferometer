@@ -1,4 +1,4 @@
-"""Sweep threshold x antenna combining x start-time lanes using the FPGA's own logic (see matlab/adsb_pipeline_hdl.m):
+"""Sweep threshold x antenna combining x start-time lanes using the FPGA's own logic (see matlab/original/adsb_pipeline_hdl.m):
 same strength formula on raw counts, same one-burst-at-a-time detector, same integer box-weight lanes, one record per burst.
 Strength S(x) is |I|+|Q| ('l1', the original design) or max + 3/8 min ('3/8', computed as the integer 8 max + 3 min).
 Bursts are always detected on the simple sum S(x1)+S(x2); only the decoding input changes:

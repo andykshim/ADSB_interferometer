@@ -1,6 +1,7 @@
 % TB_ADSB_BEAMFORM_PIPE  Test bench for HDL Coder: 5 ms of real data chosen for its many messages.
 % HDL Coder records every input/output of adsb_beamform_pipe here and turns them into HDL test vectors.
 root = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
+addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
 P    = '20261209T082030.830621876_20261209T082030.830621876_20261209T082214.997288543';
 N = 12000; START = 20243506;                % first sample of the window
 [i1, q1, i2, q2] = read_iq(fullfile(root, 'adsb', 'dec09', [P '_rx1.dat']), ...

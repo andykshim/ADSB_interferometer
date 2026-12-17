@@ -132,8 +132,9 @@ HOST post-processing (sparse)
 | 5c | Full streaming pipeline in MATLAB (`adsb_pipeline.m`) | Done (float, 20 s): 87.3% of golden + 76 extra, phase 0.46° median |
 | 5d | ROM lane weights + fixed point + bit-exact test vectors | Done: integer model = float model (527/527 records) |
 | 6 | HDL Coder → HDL sim vs vectors → Vivado synth estimate | Done: xsim bit-exact; P&R meets 100 MHz, ~2% LUTs (`vivado/synth.tcl`) |
-| 6b | Pipelined beamforming core (`matlab/adsb_beamform_pipe.m`, 24 decoders) | Done: identical to Python sweep, xsim bit-exact, P&R meets 300 MHz with <1% of LUTs |
-| 7 | Wrapper (HLS data mover + control) → Vitis link + hw_emu (Linux server) | **Next** |
+| 6b | Pipelined beamforming core (`matlab/beamform/adsb_beamform_pipe.m`, 24 decoders) | Done: identical to Python sweep, xsim bit-exact, P&R meets 300 MHz with <1% of LUTs |
+| 7a | Wrapper pieces (`kernel/`): reader, core shell, writer | Done: each tested alone; shell + core meets 300 MHz |
+| 7b | Package shell, Vitis link + hw_emu (Linux server) | **Next**; link needs server access |
 | 8 | Host app (pyxrt) → run on U55C → compare with golden | |
 | 9 | Evaluation: accuracy, throughput (Python vs C vs FPGA), resources | |
 | 10 | (Optional) MJPEG `jpegDec`, video cross-check | Blocked on prof |

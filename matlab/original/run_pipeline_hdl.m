@@ -1,5 +1,6 @@
 % RUN_PIPELINE_HDL  Run the integer (HDL-ready) pipeline and check it against the float model's records.
 root  = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
+addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
 P     = '20261209T082030.830621876_20261209T082030.830621876_20261209T082214.997288543';
 f1    = fullfile(root, 'adsb', 'dec09', [P '_rx1.dat']);
 f2    = fullfile(root, 'adsb', 'dec09', [P '_rx2.dat']);

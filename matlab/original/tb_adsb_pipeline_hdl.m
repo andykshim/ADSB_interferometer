@@ -2,6 +2,7 @@
 % HDL Coder runs this, records every input/output of adsb_pipeline_hdl, and turns
 % them into HDL test-bench vectors. Expected: 9 records, matching pipeline_hdl_5s.csv.
 root = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
+addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
 P    = '20261209T082030.830621876_20261209T082030.830621876_20261209T082214.997288543';
 [i1, q1, i2, q2] = read_iq(fullfile(root, 'adsb', 'dec09', [P '_rx1.dat']), ...
                            fullfile(root, 'adsb', 'dec09', [P '_rx2.dat']), 0, 0.05);
