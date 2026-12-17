@@ -11,7 +11,8 @@
 //   1  lane | shift << 8 | n_pulse << 16   (end beat: messages sent)
 //   2-5  bytes 0-13 = the 112-bit message in transmission order, bytes 14-15 = 0
 //   6,7  sum re(x1 conj x2), int64    8,9  sum im, int64     10  power rx1     11  power rx2
-//   12-14  spare                      15  type: 1 = message, 2 = end
+//   12  pass mask, one bit per decoder: bit 5*(lane-1)+(shift-1); shift 5 = simple sum (no beamforming)
+//   13-14  spare                      15  type: 1 = message, 2 = end
 `timescale 1ns / 1ps
 module adsb_core_axis #(
     parameter MAX_LEVEL = 8                         // pause the core when the output FIFO (16 deep) holds this many
@@ -42,6 +43,7 @@ module adsb_core_axis #(
     wire [7:0]  lane, shift;
     wire [15:0] np;
     wire [63:0] re, im;
+    wire [31:0] pass;
     wire [111:0] msg;                               // byte 0 of the message in bits 7:0
 
     // ---- input side and run control. core_en is a register, so no long path from the bus into the core.
@@ -205,13 +207,13 @@ module adsb_core_axis #(
         .rec_bits_109(msg[106]),
         .rec_bits_110(msg[105]),
         .rec_bits_111(msg[104]),
-        .rec_re(re), .rec_im(im), .rec_p1(p1), .rec_p2(p2), .rec_np(np)
+        .rec_re(re), .rec_im(im), .rec_p1(p1), .rec_p2(p2), .rec_np(np), .rec_pass(pass)
     );
 
     // ---- output side: register the beat, then a 16-deep FIFO. rec_valid stays up while the core is paused, so use core_en.
     reg          wr;
-    reg  [385:0] wdata;                             // {end flag, type bit, 12 words}
-    wire [383:0] rec_words = {p2, p1, im, re, 16'd0, msg, np, shift, lane, onset};
+    reg  [417:0] wdata;                             // {end flag, type bit, 13 words}
+    wire [415:0] rec_words = {pass, p2, p1, im, re, 16'd0, msg, np, shift, lane, onset};
     always @(posedge ap_clk) begin
         if (!ap_rst_n) begin
             wr <= 1'b0; n_msgs <= 0;
@@ -220,13 +222,13 @@ module adsb_core_axis #(
             if (state == RESET) n_msgs <= 0;
             else if (core_en && rec_valid) n_msgs <= n_msgs + 1'b1;
         end
-        wdata <= push_end ? {2'b10, 320'd0, n_msgs, n_samples} : {2'b01, rec_words};
+        wdata <= push_end ? {2'b10, 352'd0, n_msgs, n_samples} : {2'b01, rec_words};
     end
 
-    reg  [385:0] mem [0:15];
+    reg  [417:0] mem [0:15];
     reg  [3:0]   wp, rp;
     reg          out_v;
-    reg  [385:0] out_d;
+    reg  [417:0] out_d;
     wire         pop = (level != 0) && (!out_v || m_axis_tready);
     always @(posedge ap_clk) begin
         if (wr) mem[wp] <= wdata;
@@ -241,7 +243,7 @@ module adsb_core_axis #(
         end
     end
     assign m_axis_tvalid = out_v;
-    assign m_axis_tlast  = out_d[385];
+    assign m_axis_tlast  = out_d[417];
     assign m_axis_tkeep  = {64{1'b1}};
-    assign m_axis_tdata  = {30'd0, out_d[385:384], 96'd0, out_d[383:0]};
+    assign m_axis_tdata  = {30'd0, out_d[417:416], 64'd0, out_d[415:0]};
 endmodule

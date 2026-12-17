@@ -1,4 +1,4 @@
-% RUN_BEAMFORM_HDL  Run the 24-decoder model on real data (as compiled MEX) and save its records.
+% RUN_BEAMFORM_HDL  Run the 30-decoder model on real data (as compiled MEX) and save its records.
 % Set PIPE = true for the pipelined version (default: the unpipelined reference), DUR_S to change the length. Compare with the Python sweep: check_beamform.py.
 root = '\\wsl.localhost\Ubuntu-20.04\home\andyk\IE497';
 addpath(fullfile(root, 'matlab'));      % read_iq, lane_rom
@@ -21,7 +21,7 @@ fprintf('threshold %d, %d records, %.1f s\n', thr, n, toc);
 R = R(1:n, :); B = B(:, 1:n);
 hex = strings(n, 1);
 for k = 1:n, hex(k) = string(upper(dec2hex(reshape(double(B(:, k)), 4, 28)' * [8; 4; 2; 1])')); end
-T = array2table(R, 'VariableNames', {'onset', 'lane', 'shift', 'acc_re', 'acc_im', 'p1', 'p2', 'n_pulse'});
+T = array2table(R, 'VariableNames', {'onset', 'lane', 'shift', 'acc_re', 'acc_im', 'p1', 'p2', 'n_pulse', 'pass'});
 T.hex = hex;
 tag = 'hdl'; if PIPE, tag = 'pipe'; end
 writetable(T, fullfile(root, 'matlab', 'results', sprintf('beamform_%s_%gs.csv', tag, DUR_S)));

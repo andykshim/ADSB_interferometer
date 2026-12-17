@@ -39,7 +39,12 @@ def strength(re, im, kind):
 
 def detect(L1, thr):
     """Onsets of bursts that survive to r = LANE_END, plus number opened and samples spent busy."""
-    h = np.flatnonzero(L1 > thr)
+    out, opened, busy = detect_hits(np.flatnonzero(L1 > thr))
+    return out[out + LANE_END < len(L1)], opened, busy
+
+
+def detect_hits(h):
+    """Same, from the sorted sample numbers that are above the threshold."""
     last = np.r_[np.flatnonzero(np.diff(h) > GAP_MAX + 1), len(h) - 1]       # index of last hit before each long gap
     run_end = h[np.repeat(last, np.diff(np.r_[-1, last]))]                   # for each hit: last hit of its run
     out, opened, busy, i = [], 0, 0, 0
@@ -50,8 +55,7 @@ def detect(L1, thr):
             e = o + LANE_END; out.append(o)
         busy += e - o + 1
         i += int(np.searchsorted(h[i:i + LANE_END + 20], e, side="right"))
-    out = np.array(out)
-    return out[out + LANE_END < len(L1)], opened, busy
+    return np.array(out, np.int64), opened, busy
 
 
 def main(out_dir, thrs, start, dur, f1, kind="l1"):

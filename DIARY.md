@@ -203,3 +203,58 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
   - ⚠ Pieces tested separately, not yet as one system with HBM.
 - After the `matlab/` move: both designs regenerate identical Verilog, and the 20 s beamforming run gives identical records.
 - Next: package the shell as `.xo`, host program, then link + hardware emulation on the lab server (needs access, Vitis/XRT version, platform name).
+
+## 2026-12-16 (final design, baseline vs beamforming numbers, ready for the server)
+- **Project goal (confirmed): how many more messages does beamforming get?**
+- **Final design: 30 decoders** = 4 shifts × 6 start times + simple sum × the same 6. One run gives baseline and beamforming on the same bursts; each record has a `pass` mask. Both MATLAB versions match Python: 3,466/3,466 records, every field.
+- Baseline start times checked: its own best six give 14,580 vs 14,598 with ours, so ours are fair.
+- **Result, 10 full recordings (17.4 min), software: 192,110 → 219,838 messages = +14.4%** (+12.5% to +17.0%); weakest quarter +26%. Details and examples: `analysis/baseline_vs_beamforming/README.md`.
+  - ⚠ Beamforming gets 24 tries, the baseline 6. With 24 tries each: **+7.4%**. With all 66 start times each: +13.3%, and the baseline can't improve further. Report both.
+  - Open: aircraft A53DB2 (094350): 78 messages vs 0 for the baseline. Not explained.
+- Build and host: `kernel/package_core.tcl`, `link.cfg`, `build_server.sh`; `host/adsb_host.py` (`--check` compares with the software csv files).
+- Hardware checks of the 30-decoder design:
+  - xsim of shell + core with random pauses, 3 recordings (15 + 6 + 15 messages): every field matches MATLAB, including the pass mask.
+  - P&R of shell + core at 300 MHz: **met, +0.215 ns** (24 decoders: +0.53), 14.0k LUTs (1.08%), 8 DSPs. Less margin for the full card build; a lower clock is fine if it misses.
+  - `adsb_core_axis.xo` packaged, so all three `.xo` files build on Windows.
+  - Host: threshold and record parsing tested (on simulated hardware output); pyxrt calls untested.
+
+### Server checklist (confirm with prof)
+**Build machine (hft06)**
+- [ ] My account works on it; can I use `tmux` for jobs of several hours?
+- [x] Vitis **2024.2** (use this) and 2025.1 installed: `source /tools/Xilinx/Vitis/2024.2/settings64.sh`. Commands not run yet. We used 2024.1. (`vitis_hls` is deprecated there; a newer version may need `vitis-run --mode hls --tcl`.)
+- [ ] Licence works for the U55C (`v++` fails late without it)
+- [x] U55C platform folder: `xilinx_u55c_gen3x16_xdma_3_202210_1` (in `/opt/xilinx/platforms`)
+- [x] XRT folder present (`source /opt/xilinx/xrt/setup.sh`); `pyxrt` not checked
+- [ ] ~100 GB free disk for builds
+
+**Card machines (hft01/02/03/05)**
+- [ ] Account, and permission to use the card (`xbutil examine` lists it). How is it shared or booked?
+- [ ] XRT version, compatible with the Vitis version on hft06
+- [ ] U55C **deployment** platform on the card, matching `xilinx_u55c_gen3x16_xdma_3_202210_1` (`xbutil examine`)
+- [ ] Python 3 that can `import pyxrt, numpy, pandas` (pyxrt only works with the Python version XRT was built for)
+- [ ] 8 GB or more free memory
+
+**Both**
+- [ ] Shared storage for the recordings (over 200 GB) visible from the card machines. Are they already there?
+- [ ] `git` access to GitHub, or copy the repo with `scp`
+
+**We bring:** the generated Verilog (`matlab/codegen/adsb_beamform_pipe/hdlsrc/adsb_beamform_pipe.v`, not in git) and the software csv files for `--check`. MATLAB is not needed on the server.
+
+**Quick test on arrival:** `v++ --version; vitis_hls -version; platforminfo -l; xbutil examine; python3 -c "import pyxrt, numpy, pandas"`
+
+**Order:** `build_server.sh hw_emu PLATFORM` → host with `--seconds 0.05` → `build_server.sh hw PLATFORM` → one recording with `--check` → all 10 → all 3 hours.
+
+### Future plan: more decoders (after the 30-decoder version matches software on the card)
+- Candidate: **72 decoders** = (8 shifts, every 45°, + simple sum) × 8 start times. Chip space is not the limit (24 decoders + shell: <1%); timing at 300 MHz is the risk.
+- Sweep (4 recordings × 20 s), messages vs the current baseline (simple sum, our 6 start times: 14,598):
+
+  | Beamforming decoders | Shifts × start times | Messages | |
+  |---|---|---|---|
+  | 24 (now) | 4 × 6 | 16,787 | +15.0% |
+  | 32 | 4 × 8 | 17,255 | +18.2% |
+  | **64** | **8 × 8** | **17,866** | **+22.4%** |
+  | 128 | 8 × 16 | 18,256 | +25.1% |
+  | 528 | 8 × 66 | 18,360 | +25.8% |
+
+- With 8 start times the baseline also improves (15,146), so the beamforming gain itself would be about +18%.
+- Needs: ×0.707 for the 45° shifts, a 72-bit pass mask (record has room), redo of the checks and the card build.

@@ -1,6 +1,7 @@
 # beamform/  (current design)
 
-24 decoders: 4 phase shifts x 6 start times. Strength = max + 3/8 min. Detection threshold = 3x the median.
+30 decoders: (4 phase shifts + the simple sum) x 6 start times. The simple sum is the built-in baseline without beamforming;
+`pass` says which decoders passed. Strength = max + 3/8 min. Detection threshold = 3x the median.
 
 | File | What |
 |---|---|

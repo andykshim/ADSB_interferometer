@@ -1,4 +1,4 @@
-function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np] = ...
+function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass] = ...
     adsb_beamform_hdl(i1, q1, i2, q2, thr)
 %ADSB_BEAMFORM_HDL  Integer (HDL-ready) ADS-B decoder with 4-shift beamforming. One sample per call. NOT pipelined:
 %   this is the functional reference for the pipelined version.
@@ -9,10 +9,14 @@ function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, r
 %   - Strength S(x) = max(|I|,|Q|) + 3/8 min(|I|,|Q|), computed as the integer 8 max + 3 min (so thr is in that scale too).
 %   - 4 fixed phase shifts: each decodes S(x1 + e^{j theta} x2), theta = 0/90/180/270 deg (swap/negate only).
 %     The burst detector still uses the simple sum S(x1) + S(x2).
-%   - 6 start-time lanes x 4 shifts = 24 decoders. The first one that passes (lane order, then shift order) is reported.
+%   - Group 5 decodes the simple sum S(x1) + S(x2), i.e. NO beamforming. It is the built-in baseline: same bursts, same
+%     start times, same everything else.
+%   - 6 start-time lanes x 5 groups = 30 decoders. The first one that passes (lane order, then group order) is reported.
+%   - rec_pass has one bit per decoder: bit 5*(lane-1) + (shift-1) = 1 if that decoder passed. A message was found without
+%     beamforming if any group 5 bit is set, and with beamforming if any group 1-4 bit is set.
 %   Bit widths needed: strength <= 11*4096 = 45056 (16 bits unsigned); half-bit energy <= 12*45056 = 540672 (20 bits).
 
-NS       = 4;
+NS       = 5;                               % groups: 4 phase shifts + the simple sum
 LANE_OFF = [-0.3 -0.7 0.1 0.9 -0.9 -3.1];   % start times in samples from the detector trigger (picked in analysis/explore/hw_sweep)
 NL       = numel(LANE_OFF);
 GAP_MAX  = uint8(12);
@@ -33,7 +37,7 @@ if isempty(active)
 end
 
 rec_valid = false; rec_onset = uint32(0); rec_lane = uint8(0); rec_shift = uint8(0); rec_bits = false(112, 1);
-rec_re = int64(0); rec_im = int64(0); rec_p1 = uint32(0); rec_p2 = uint32(0); rec_np = uint16(0);
+rec_re = int64(0); rec_im = int64(0); rec_p1 = uint32(0); rec_p2 = uint32(0); rec_np = uint16(0); rec_pass = uint32(0);
 
 a1 = int32(i1); b1 = int32(q1); a2 = int32(i2); b2 = int32(q2);
 m   = strength(a1, b1) + strength(a2, b2);
@@ -44,6 +48,7 @@ ms(1) = uint32(strength(a1 + a2, b1 + b2)); %   0 deg
 ms(2) = uint32(strength(a1 - b2, b1 + a2)); %  90 deg
 ms(3) = uint32(strength(a1 - a2, b1 - b2)); % 180 deg
 ms(4) = uint32(strength(a1 + b2, b1 - a2)); % 270 deg
+ms(5) = uint32(m);                          % simple sum (no beamforming)
 
 if ~active && hit                            % ---- open a burst
     active = true; r = uint16(0); p = uint8(0); q = uint8(0); gap = uint8(0); onset = n;
@@ -101,8 +106,11 @@ if active
             for k = 1:NS
                 df = uint8(bits(1, k, j)) * 16 + uint8(bits(2, k, j)) * 8 + uint8(bits(3, k, j)) * 4 + ...
                      uint8(bits(4, k, j)) * 2 + uint8(bits(5, k, j));
-                if ~rec_valid && cur(j) >= 112 && crc(k, j) == 0 && (df == 17 || df == 18)
-                    rec_valid = true; rec_lane = uint8(j); rec_shift = uint8(k); rec_bits = bits(:, k, j);
+                if cur(j) >= 112 && crc(k, j) == 0 && (df == 17 || df == 18)
+                    rec_pass = bitset(rec_pass, NS * (j - 1) + k);
+                    if ~rec_valid
+                        rec_valid = true; rec_lane = uint8(j); rec_shift = uint8(k); rec_bits = bits(:, k, j);
+                    end
                 end
             end
         end

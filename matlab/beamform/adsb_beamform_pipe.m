@@ -1,4 +1,4 @@
-function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np] = ...
+function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass] = ...
     adsb_beamform_pipe(i1, q1, i2, q2, thr)
 %ADSB_BEAMFORM_PIPE  Pipelined version of adsb_beamform_hdl.m: same records, a fixed number of clocks later.
 %   Still one sample per clock. Each persistent variable named xN_* is the register bank after stage N. The stages are
@@ -6,7 +6,7 @@ function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, r
 %
 %    1 phase shifts (add/sub)            7 table lookup: half-bit index and weights per lane
 %    2 abs, max/min; phase products      8 per-lane flags: weights for 1st/2nd half, bit boundary
-%    3 strength 8max+3min; product sums  9 weight x strength (24 decoders x 2)
+%    3 strength 8max+3min; product sums  9 weight x strength (30 decoders x 2)
 %    4 simple sum for the detector      10 first-half minus second-half part of this sample
 %    5 threshold compare                11 running difference D (feedback loop: one add)
 %    6 burst control (feedback loop)    12 bit = D > 0
@@ -14,9 +14,10 @@ function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, r
 %                                       14 pass flags, 15 pick first pass, 16 output record
 %   Simplifications vs the reference (same results): one signed accumulator D = eA - eB instead of two; bits enter a
 %   shift register, so no indexed write and no clearing; the first bit of a message restarts the CRC.
+%   Groups 1-4 = phase shifts, group 5 = simple sum (baseline); rec_pass = which decoders passed (see adsb_beamform_hdl.m).
 %   Fixed-point types wrap and are sized so that nothing overflows.
 
-NS       = 4;
+NS       = 5;                               % groups: 4 phase shifts + the simple sum
 LANE_OFF = [-0.3 -0.7 0.1 0.9 -0.9 -3.1];   % must match adsb_beamform_hdl.m
 NL       = numel(LANE_OFF);
 [HOFF, W] = coder.const(@lane_rom, LANE_OFF);
@@ -39,15 +40,15 @@ persistent D x11_df x11_st x11_first x11_end
 persistent x12_bit x12_st x12_first x12_end
 persistent crc bits x13_end
 persistent x14_pass x14_end
-persistent x15_any x15_j x15_k x15_end
-persistent o_v o_j o_k o_bits
+persistent x15_any x15_j x15_k x15_mask x15_end
+persistent o_v o_j o_k o_mask o_bits
 if isempty(active)
     x1_re = fi(zeros(1, 6), 1, 14, 0, F); x1_im = fi(zeros(1, 6), 1, 14, 0, F);
     x1_a1 = fi(0, 1, 12, 0, F); x1_b1 = fi(0, 1, 12, 0, F); x1_a2 = fi(0, 1, 12, 0, F); x1_b2 = fi(0, 1, 12, 0, F); x1_v = false;
     x2_mx = fi(zeros(1, 6), 0, 13, 0, F); x2_mn = fi(zeros(1, 6), 0, 13, 0, F); x2_p = fi(zeros(1, 8), 1, 24, 0, F); x2_v = false;
     x3_s = fi(zeros(1, 6), 0, 16, 0, F); x3_re = fi(0, 1, 25, 0, F); x3_im = fi(0, 1, 25, 0, F);
     x3_e1 = fi(0, 0, 24, 0, F); x3_e2 = fi(0, 0, 24, 0, F); x3_v = false;
-    x4_m = fi(0, 0, 17, 0, F); x4_ms = fi(zeros(1, 4), 0, 16, 0, F); x4_re = x3_re; x4_im = x3_im; x4_e1 = x3_e1; x4_e2 = x3_e2; x4_v = false;
+    x4_m = fi(0, 0, 17, 0, F); x4_ms = fi(zeros(1, NS), 0, 16, 0, F); x4_re = x3_re; x4_im = x3_im; x4_e1 = x3_e1; x4_e2 = x3_e2; x4_v = false;
     x5_hit = false; x5_ms = x4_ms; x5_re = x3_re; x5_im = x3_im; x5_e1 = x3_e1; x5_e2 = x3_e2; x5_v = false;
     active = false; r = fi(0, 0, 9, 0, F); p = fi(0, 0, 4, 0, F); q = fi(0, 0, 5, 0, F); gap = fi(0, 0, 4, 0, F);
     n = fi(0, 0, 32, 0, F); onset = n;
@@ -65,17 +66,17 @@ if isempty(active)
     x12_bit = false(NS, NL); x12_st = false(1, NL); x12_first = false(1, NL); x12_end = false;
     crc = fi(zeros(NS, NL), 0, 24, 0, F); bits = false(112, NS, NL); x13_end = false;
     x14_pass = false(NS, NL); x14_end = false;
-    x15_any = false; x15_j = uint8(1); x15_k = uint8(1); x15_end = false;
-    o_v = false; o_j = x15_j; o_k = x15_k; o_bits = false(112, 1);
+    x15_any = false; x15_j = uint8(1); x15_k = uint8(1); x15_mask = fi(0, 0, 30, 0, F); x15_end = false;
+    o_v = false; o_j = x15_j; o_k = x15_k; o_mask = x15_mask; o_bits = false(112, 1);
 end
 
 % ---- outputs come straight from registers
 rec_valid = o_v; rec_lane = o_j; rec_shift = o_k; rec_bits = o_bits;
 rec_onset = uint32(s_onset); rec_re = int64(s_re); rec_im = int64(s_im);
-rec_p1 = uint32(s_p1); rec_p2 = uint32(s_p2); rec_np = uint16(s_np);
+rec_p1 = uint32(s_p1); rec_p2 = uint32(s_p2); rec_np = uint16(s_np); rec_pass = uint32(o_mask);
 
 % ---- 16: select the winning message (bits stay still: the next burst stores its first bit >= 16 clocks later)
-o_v = x15_end && x15_any; o_j(:) = x15_j; o_k(:) = x15_k;
+o_v = x15_end && x15_any; o_j(:) = x15_j; o_k(:) = x15_k; o_mask(:) = x15_mask;
 sel = false(112, 1);
 for j = 1:NL
     for k = 1:NS
@@ -85,10 +86,10 @@ end
 o_bits = sel;
 
 % ---- 15: first passing decoder, in lane then shift order
-x15_any = false; x15_j(:) = 1; x15_k(:) = 1;
+x15_any = false; x15_j(:) = 1; x15_k(:) = 1; x15_mask(:) = 0;
 for j = NL:-1:1
     for k = NS:-1:1
-        if x14_pass(k, j), x15_any = true; x15_j(:) = j; x15_k(:) = k; end
+        if x14_pass(k, j), x15_any = true; x15_j(:) = j; x15_k(:) = k; x15_mask = bitset(x15_mask, NS * (j - 1) + k); end
     end
 end
 x15_end = x14_end;
@@ -220,7 +221,7 @@ x5_ms = x4_ms; x5_re = x4_re; x5_im = x4_im; x5_e1 = x4_e1; x5_e2 = x4_e2; x5_v 
 
 % ---- 4: simple sum for the detector
 x4_m(:) = x3_s(5) + x3_s(6);
-x4_ms(:) = x3_s(1:4); x4_re = x3_re; x4_im = x3_im; x4_e1 = x3_e1; x4_e2 = x3_e2; x4_v = x3_v;
+x4_ms(1:4) = x3_s(1:4); x4_ms(5) = x3_s(5) + x3_s(6); x4_re = x3_re; x4_im = x3_im; x4_e1 = x3_e1; x4_e2 = x3_e2; x4_v = x3_v;
 
 % ---- 3: strength; x1*conj(x2) and powers
 for k = 1:6

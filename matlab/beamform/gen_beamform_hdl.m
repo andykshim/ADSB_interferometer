@@ -1,4 +1,4 @@
-% GEN_BEAMFORM_HDL  Generate Verilog + self-checking test bench for the pipelined 24-decoder design.
+% GEN_BEAMFORM_HDL  Generate Verilog + self-checking test bench for the pipelined 30-decoder design.
 here = fileparts(mfilename('fullpath'));
 addpath(fullfile(here, '..'));                              % read_iq, lane_rom
 out  = fullfile(here, '..', 'codegen');                       % Verilog goes to matlab/codegen/<design>/hdlsrc

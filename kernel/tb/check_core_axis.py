@@ -30,9 +30,9 @@ else:
         while beats[i][0] == "0":
             b = bytes.fromhex(beats[i][1])[::-1]; i += 1
             w = np.frombuffer(b, "<u4"); s = np.frombuffer(b[24:40], "<i8")
-            got.append((w[0], w[1] & 255, w[1] >> 8 & 255, s[0], s[1], w[10], w[11], w[1] >> 16, b[8:22].hex().upper(), w[15]))
+            got.append((w[0], w[1] & 255, w[1] >> 8 & 255, s[0], s[1], w[10], w[11], w[1] >> 16, b[8:22].hex().upper(), w[12], w[15]))
         e = np.frombuffer(bytes.fromhex(beats[i][1])[::-1], "<u4"); i += 1
-        want = [(*r[:9], 1) for r in ref[["onset", "lane", "shift", "acc_re", "acc_im", "p1", "p2", "n_pulse", "hex"]].itertuples(index=False)]
+        want = [(*r[:10], 1) for r in ref[["onset", "lane", "shift", "acc_re", "acc_im", "p1", "p2", "n_pulse", "hex", "pass"]].itertuples(index=False)]
         good = [tuple(map(str, g)) for g in got] == [tuple(map(str, r)) for r in want] and e[15] == 2 and e[0] == n and e[1] == len(want)
         ok &= good
         print(f"run of {n}: {len(got)} messages, expected {len(want)}, end beat says {e[0]} samples / {e[1]} messages -> {'OK' if good else 'MISMATCH'}")

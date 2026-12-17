@@ -56,7 +56,7 @@ inter-antenna phase, which gives the angle of arrival (AoA).
 | Signal strength (`adsb_beamform_pipe.m`) | **max(\|I\|,\|Q\|) + 3/8·min(\|I\|,\|Q\|)** in decoder and detector; replaces L1 (in `adsb_beamform_pipe.m`) | +4.3% messages vs L1, within 0.2 points of exact; one extra adder, no multiplier |
 | Timing lanes | **8 = 4 lanes over −1.1…+0.5 samples from onset + the same 4 shifted −2.4** | 95% of dense-search decodes; the shifted set catches triggers on preamble pulse 2 |
 | Detection threshold (`adsb_beamform_pipe.m`) | **3×** the median strength (was 6×) | Gains level off around 3×; detector still only ~20% busy |
-| Phase shifts × start times (`adsb_beamform_pipe.m`) | 4 shifts (0/90/180/270°) × 6 start times (−0.9 −0.7 −0.3 0.1 0.9 −3.1) = 24 decoders; keep any that passes CRC | +16% messages vs simple sum with 8 start times; 90° shifts need no multipliers |
+| Phase shifts × start times (`adsb_beamform_pipe.m`) | 4 shifts (0/90/180/270°) × 6 start times (−0.9 −0.7 −0.3 0.1 0.9 −3.1) = 24 decoders, plus the simple sum × the same 6 start times as built-in baseline = 30; keep any that passes CRC, and report which ones passed (`pass` mask) | +16% messages vs simple sum with 8 start times; 90° shifts need no multipliers |
 | Demod | Box-integrated half-bit energies with fixed per-lane weights (repeat every 12 samples) | Constants only, no interpolation hardware |
 | Throughput | 1 sample/clock (~300 MHz ≈ 125× real time). Scale with multiple kernel instances on separate chunks | Disk/PCIe already ≈ 1 sample/clock; a wide datapath complicates control |
 | Threshold | Host-set register per chunk (6 × median L1 noise) | Simpler than on-chip noise tracking |
@@ -132,10 +132,10 @@ HOST post-processing (sparse)
 | 5c | Full streaming pipeline in MATLAB (`adsb_pipeline.m`) | Done (float, 20 s): 87.3% of golden + 76 extra, phase 0.46° median |
 | 5d | ROM lane weights + fixed point + bit-exact test vectors | Done: integer model = float model (527/527 records) |
 | 6 | HDL Coder → HDL sim vs vectors → Vivado synth estimate | Done: xsim bit-exact; P&R meets 100 MHz, ~2% LUTs (`vivado/synth.tcl`) |
-| 6b | Pipelined beamforming core (`matlab/beamform/adsb_beamform_pipe.m`, 24 decoders) | Done: identical to Python sweep, xsim bit-exact, P&R meets 300 MHz with <1% of LUTs |
+| 6b | Pipelined beamforming core (`matlab/beamform/adsb_beamform_pipe.m`, 30 decoders) | Done: identical to Python sweep, xsim bit-exact, P&R meets 300 MHz with <1% of LUTs |
 | 7a | Wrapper pieces (`kernel/`): reader, core shell, writer | Done: each tested alone; shell + core meets 300 MHz |
-| 7b | Package shell, Vitis link + hw_emu (Linux server) | **Next**; link needs server access |
-| 8 | Host app (pyxrt) → run on U55C → compare with golden | |
+| 7b | Vitis link + hw_emu (`kernel/build_server.sh`); shell packaged as `.xo` | **Next**; needs server access |
+| 8 | Host app (`host/adsb_host.py`) → run on U55C → compare with software csv files | Written, parsing tested on simulated hardware output; card calls untested |
 | 9 | Evaluation: accuracy, throughput (Python vs C vs FPGA), resources | |
 | 10 | (Optional) MJPEG `jpegDec`, video cross-check | Blocked on prof |
 | 11 | Report | |
