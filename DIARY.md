@@ -258,3 +258,25 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
 
 - With 8 start times the baseline also improves (15,146), so the beamforming gain itself would be about +18%.
 - Needs: ×0.707 for the 45° shifts, a 72-bit pass mask (record has room), redo of the checks and the card build.
+
+## 2026-12-17/18 (first builds on the lab servers)
+- **hft06 (build):** repo at `~/ADSB_beamForming`. `server/run.sh` in tmux session `build`.
+  - `hw_emu`: SUCCESS, 4 min. Only critical warning: `sim_clk_gen` file mismatch inside AMD's platform IP (harmless).
+  - **`hw`: SUCCESS, 40 min, 300 MHz met** (tools estimate the kernel clock could reach 318.5 MHz; HBM clock 450 MHz). `adsb_hw.xclbin` = 47 MB. Critical warnings are all from the platform (HDPR-5 relaxed by its own scripts, `my_rm`, DPA-102 profiling, BD 41-238 IRQ label), none from our kernels.
+  - Logs: `~/ADSB_beamForming/server_logs/` (collected by `server/collect.sh`, not committed).
+- **hft03 (card):** Ubuntu 22.04, 24 cores, 32 GB, XRT 2.19 (2025.1; `xbutil` is now `xrt-smi`). U55C ready, shell `xilinx_u55c_gen3x16_xdma_base_3`, matches the build. Python has `pyxrt` and `numpy`; `pandas` to install with `pip --user`. Another user is sometimes logged in: check before loading a bitstream.
+  - Home disk: 27 GB free only. `/downloads` (NFS, 262 GB free, 85% full, shared by others) has no recordings; asking prof before using it.
+- **Moving files:** `xclbin` copied hft06 → hft03 with `scp akshim2@10.30.200.53:` (hft03's address; the name `hft03` doesn't resolve from hft06). SSH key `~/.ssh/id_ed25519` on hft06, trusted on hft03. Never push build outputs to git.
+- **Recordings on hft03:** own rclone (`~/bin/rclone`, own Box login, not the laptop's token, since Box rotates it). `~/adsb/dec09/`: 084120 pair (+ the 083936 pair).
+- **Card check on hft03 (2026-12-18): card == software, IDENTICAL.**
+  - Before loading: another user's xclbin (`bitnet_u55c`) was on the card, idle, no processes of theirs → loaded ours. `xrt-smi examine -r dynamic-regions` shows `read_1`, `write_1` (the core has no control registers, so it isn't listed).
+  - Installed with `pip --user`: pandas, pyModeS 2.22 (laptop has 3.7; doesn't matter, counts and fields come from our code).
+  - Recording 084120 (the `_20261209T084120.*_20261209T0843*_rx1.dat` file; the plain `*084120*` pattern also matches the chunk before):
+
+    | Run | Threshold | Baseline | Beamforming | Gain | Check | Card time |
+    |---|---|---|---|---|---|---|
+    | first 20 s | 1467 | 2,955 | 3,407 | +15.3% | 3,449/3,449 identical | 0.160 s (copy 0.38 s) |
+    | full 104.2 s | 1461 | 16,762 | 19,385 | +15.6% | 19,611/19,611 identical | 0.834 s (copy 1.92 s) |
+
+  - Card speed: 125× real time = one sample per clock at 300 MHz. The copy to the card takes longer than the processing.
+- **Next:** more recordings on the card (storage location pending prof; home has 27 GB) → then the 72-decoder plan.
