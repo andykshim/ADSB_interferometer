@@ -280,3 +280,54 @@ Script: `vivado/synth.tcl`. Clock target is `-period` in ns (10.0 = 100 MHz, 3.3
 
   - Card speed: 125× real time = one sample per clock at 300 MHz. The copy to the card takes longer than the processing.
 - **Next:** more recordings on the card (storage location pending prof; home has 27 GB) → then the 72-decoder plan.
+
+## 2026-12-18 (why the baseline misses A53DB2)
+- A53DB2 in 094350 (78 beamforming, 0 baseline) is **on the ground**: 58 of 92 messages are surface position (type 7), 2.5–95 s. Earlier, airborne, the baseline was fine (082030: 259, 092300: 397).
+- **Cause: echoes.** Antenna 2 barely matches antenna 1 at zero delay (complex correlation 0.14; other strong aircraft 0.92). It best matches a copy ~4.5–5.4 µs late (~1.4 km extra path): mostly reflections, little direct signal. Its gaps are brighter than its pulses (127 vs 95). Antenna 1: echoes about as strong as direct (others: 7–13 dB weaker).
+- Baseline adds strengths, so the echo energy stays in. Beamforming adds signals with phase, so the echo can cancel: with the 90° shift the long echo is −5 dB vs direct, against +2 dB with 0° (fitted model, approximate; it explains only ~60% of the signal energy).
+- → Natural first real test case for the MVDR step (aim a null at the echo). Scripts in the scratchpad (`a53/xc.py`, `echo.py`), not in the repo yet.
+
+## 2026-12-18 (plan to finish: software only, then the report)
+Hardware is done (card == software). Prof's deliverable: a long report (physics, hardware, experiments, iterations, recent aviation incidents, fact-checked). Repo move to prof's server: later, not urgent.
+1. **Whole Dec 9 morning on the card** (`/mnt/14tbhft09_rfcap/20261209T082030.830621876`, ~100 chunks, 209 GB, ~160 MB/s from NFS): running on hft03. No full software rerun (card == software already proven). Per chunk ~15–20 s, mostly the untimed threshold pass reading 2 GB from NFS; the card part is ~3 s. Output: headline table (baseline, beamforming, gain, per chunk spread).
+2. **Where the gain comes from**: classify each aircraft per chunk as ground (any surface position message, type 5–8) or airborne; gain for each, and vs signal strength. Is A53DB2 the general pattern? Script in `analysis/baseline_vs_beamforming/`, develop on the 10 laptop chunks, run on hft03 for all ~100 (paste the summary; csvs stay there). Also: how many bursts show a strong echo (antenna correlation at zero delay low).
+3. **MVDR, software only**: per burst, 2×2 covariance R over the burst; desired direction a from the known preamble (4 pulses, first 8 µs); w = R⁻¹a / (aᴴR⁻¹a); combine, then the same strength + 6 start times + CRC as the card.
+   - Control: same steering without R (measured phase only; earlier +6.9% vs +10.2% for fixed shifts).
+   - Test sets: A53DB2 (92 bursts); ground aircraft from item 2; bursts nobody decodes; real overlaps (092300, 112800); 20 s of a few chunks for the overall count.
+   - Report: messages from MVDR alone, and **extra on top of the 4 fixed shifts** (union). If it adds, sketch the hardware cost (burst buffer, 2×2 inverse, complex multiplies); no build.
+4. **Reference decoder**: dump1090-fa (`--ifile`, `--iformat SC16Q11`, 2.4 MSPS) on rx1 and rx2 of a few chunks, DF17/18 only, error correction on and off. Shows our baseline is reasonable.
+5. **Report** from the diary: physics (PPM, multipath, coherent vs strength sum), MATLAB → HDL Coder → Vitis/XRT flow, design iterations and checks, results (1–4), A53DB2 figure with a signal panel, compression note (block bit-width 2.1×), N-streams note, future work (72 decoders, tracking-aided decoding, on-radio Zynq 7020 / 61 MSPS, burst buffering, passive radar). Incidents section: draft, every item marked to verify against sources.
+- Order: 2 → 3 on the laptop while 1 finishes; 4; then 5.
+
+## 2026-12-18 (item 2: where the gain comes from)
+`analysis/baseline_vs_beamforming/gain_breakdown.py RESULTS_DIR`: needs only hex/base/beam, so it also runs on the card csvs. Ground = aircraft sent any surface position (TC 5–8) in that recording.
+10 laptop recordings:
+
+| | Aircraft-recordings | Baseline | Beamforming | Gain |
+|---|---|---|---|---|
+| All | 1,698 | 192,110 | 219,838 | +14.4% |
+| Airborne | 1,223 | 171,632 | 195,725 | +14.0% |
+| Ground | 475 | 20,478 | 24,113 | +17.8% |
+
+- Spread over nearly all aircraft: 1,569 gain, 103 equal, 26 lose. Top 10 give 2.7% of the extra; A53DB2 0.3%. Without the 209 that at least double: still +13.8%.
+- By strength: airborne +24.9% weakest quarter → +7.2% strongest. So the gain is mostly ordinary coherent SNR gain on weak signals; ground echoes (A53DB2) are real but a small share.
+- On hft03 after the batch: `python3 analysis/baseline_vs_beamforming/gain_breakdown.py ~/hw_dec09` (no strength table there: card csvs have no snr).
+
+## 2026-12-18 (item 3: MVDR, software only)
+`analysis/baseline_vs_beamforming/mvdr.py OUT RX1 [S]` + `mvdr_report.py OUT`. Same bursts, threshold, strength, 6 start times, CRC as the card. Per burst: a = main eigenvector of the 2×2 covariance of preamble samples 0–14; R over the 290-sample burst; mvdr w = R⁻¹a/(aᴴR⁻¹a); controls mrc (w = a) and equal gain (phase of a only).
+- Diagonal loading sweep (20 s of 094350): 0.001 → mvdr alone 1,959 (self-cancellation: noisy a, signal inside R); 0.1 → 4,018; 3 → 4,499 ≈ mrc 4,504. Used 0.1.
+- 10 full recordings (card = baseline or beamforming, 30 decoders = 222,298):
+
+| | Messages | vs card |
+|---|---|---|
+| MVDR alone (6 decoders) | 187,651 | below the baseline (192,110) |
+| MRC alone (6) | 213,296 | |
+| Card + MRC (36) | 229,627 | +3.3% |
+| Card + MVDR (36) | 229,620 | +3.3% |
+| Card + MRC + MVDR (42) | 233,730 | +5.1% |
+
+- MVDR adds no more than plain steering without R. 3,896 messages only MVDR gets (1.8%); part of that is just another try on marginal bursts.
+- A53DB2: MVDR 4 of 78 (it nulls the echo, which is the same signal → cancels itself); MRC 75, and card + MRC adds 11.
+- Real overlaps (2 different valid messages in one burst): 1 in 17 min. The detector opens one burst at a time, so overlap separation has nothing to work on here.
+- Low antenna correlation (< 0.5) is 20% of detected bursts but 7% of decoded; there the extra methods help most (+17%).
+- Hardware view: MRC is the cheap one (3 MACs over 15 preamble samples, closed-form 2×2 eigenvector, one more combine path = 6 decoders, 15-sample delay). MVDR needs the whole burst buffered before combining, for the same gain → not worth it. Goes in future work with the 72-decoder idea.
