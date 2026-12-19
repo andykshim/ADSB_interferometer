@@ -331,3 +331,57 @@ Hardware is done (card == software). Prof's deliverable: a long report (physics,
 - Real overlaps (2 different valid messages in one burst): 1 in 17 min. The detector opens one burst at a time, so overlap separation has nothing to work on here.
 - Low antenna correlation (< 0.5) is 20% of detected bursts but 7% of decoded; there the extra methods help most (+17%).
 - Hardware view: MRC is the cheap one (3 MACs over 15 preamble samples, closed-form 2×2 eigenvector, one more combine path = 6 decoders, 15-sample delay). MVDR needs the whole burst buffered before combining, for the same gain → not worth it. Goes in future work with the 72-decoder idea.
+
+## 2026-12-18 (item 1 done: whole Dec 9 morning on the card, hft03)
+113 chunks (~3.3 h, 08:20–11:36), csvs in `~/hw_dec09` on hft03 (not in git, ~regenerable).
+
+| | Baseline | Beamforming | Gain |
+|---|---|---|---|
+| **All 113 chunks** | 2,187,598 | **2,501,531** | **+14.4%** (per chunk +11.4% min, +14.3% median, +17.0% max) |
+| Airborne (13,817 aircraft-chunks) | 1,936,767 | 2,206,430 | +13.9% |
+| Ground (5,517) | 250,831 | 295,101 | +17.6% |
+
+- Same as the 10 laptop chunks (+14.4%, ground +17.8%). Gain spread over aircraft: 17,824 gain, 1,249 equal, 261 lose; top 10 give 0.3% of the extra; without the 2,328 that at least double, +13.7%.
+- A53DB2 again on the ground in chunk 094022: baseline 4, beamforming 122.
+
+## 2026-12-18 (item 4: dump1090-fa as a reference decoder)
+dump1090-fa (github flightaware/dump1090 HEAD 465e063, built without SDR drivers, default 2.4 MSPS demod) on 6 streams per recording: rx1, rx2 and the 4 shifted sums (u1 + jᵏu2)/2 written as SC16. Counted DF17/18 from `--mlat` (timestamps); same message in 2 streams = same hex within 20 samples. `analysis/reference_decoder/` (`run.sh BINARY RX1 WORK [S]`). 3 full recordings (084120, 094350, 104620):
+
+| | No correction | 1-bit correction |
+|---|---|---|
+| dump1090, either antenna (baseline) | 83,219 | 98,523 |
+| dump1090, 4 shifted sums | 91,885 (+10.4%) | 106,968 (+8.6%) |
+| dump1090, all 6 streams | 100,330 (+20.6%) | 116,321 (+18.1%) |
+| Ours: baseline / either antenna / card (base or beam) | 60,356 / 63,474 / 69,673 | (no correction) |
+
+- **Beamforming helps a good decoder too**: +10% over dump1090 on either antenna (per recording +9.1 to +12.0%).
+- **Our decoder is the weak link**: dump1090 on one antenna (rx1, 62,672) ≈ our 2-antenna baseline; on 6 streams it gets +44% over our card (+67% with 1-bit correction).
+- Why (20 s of 084120, matched by timestamp): of dump1090's rx1 messages we decode 78%; burst opened but not decoded 4%; **no burst opened 18%** (half start while our detector is busy with another burst; busy 21% of the time). Bit decisions are the same idea (5 phases vs our 6 start times); dump1090 looks for a preamble at every sample.
+- Options to bring into hardware (plan): A) 1-bit correction at the end of the burst (shared syndrome checker, ~1k LUTs, nothing in the streaming path changes); B) preamble check + second burst context (2×30 decoders, redesign of the streaming part, days); C) card beamforms only → N streams → dump1090 on the CPU (easy, but the sums are trivial for a CPU at 2.4 MSPS). Next: software estimate of A and B before touching the design.
+
+## 2026-12-18 (software estimate: dump1090 ideas added to our design)
+`analysis/reference_decoder/estimate_features.py OUT RX1 [S]`: the card's exact Python model ("now" = the card's numbers) plus
+A) 1-bit correction: CRC remainder matches a single-bit error at bits 5–111 (DF excluded) → flip; all 30 decoders.
+B) second burst context: rising edge with a preamble check (4 pulses > threshold and > 2× mean quiet slot) inside an open burst, second context free → decode those 290 samples too; drop messages the first context has (same hex within 300 samples). Preamble strictness 1.5/2/3× barely matters.
+10 full recordings:
+
+| | Baseline | Beamforming | Beamforming vs baseline |
+|---|---|---|---|
+| Now (= card) | 192,110 | 219,838 | +14.4% |
+| + A | 219,327 (+14.2%) | **242,955 (+10.5%)** | +10.8% |
+| + B | 199,663 (+3.9%) | 228,821 (+4.1%) | +14.6% |
+| + A + B | 228,075 (+18.7%) | 252,932 (+15.1%) | +10.9% |
+
+- Real: 99.6% of the A-only messages and 100% of B's are from aircraft also decoded without them.
+- A helps the baseline more than beamforming (the 4 shifts already rescue some of the same bursts), so the beamforming gain drops to ~+11%. Report both.
+- B opens a second context ~half as often as the first (preamble check passes on parts of the ongoing message); harmless, it is only busy.
+- Decision: A is worth building (end of burst only, ~1k LUTs, streaming part untouched). B: future work (streaming redesign, +4%).
+- Manavi (adaptive complex weights, soft bit repair): her amplitude+phase weights = our MRC (+5.5% over phase-only, +3.3% on top of the card). Ideas to test later in software: weight quantization sweep (our 4 shifts = 2-bit phase-only weights), soft bit repair with confidence flags from eA−eB (Lincoln Lab conservative method), null toward the known interferer in B's second context.
+
+## 2026-12-18 (feature A built: 1-bit error correction in the card design)
+- `matlab/syn_rom.m`: remainder of one wrong bit per position (compile-time table). Both designs: at burst end, a decoder with DF 17/18 and remainder = syn(6..112) is fixable (`rec_fix` mask); no exact pass → report the first fixable one with the bit flipped (`rec_fixed`). Pipelined: stage 14 compares (107 × 30 comparators), new stage 14b ORs to the position, 15 picks, 16 flips. 17 stages.
+- `compare.py` now does the same (columns fix, fixed, base_fix, beam_fix; base/beam stay exact-only). Rows with an exact pass: identical to the committed version (20 s of 084120). Counts = the estimate.
+- Checks (20 s of 082030, threshold 1416): **simple MATLAB design = compare.py, 3,789/3,789 records identical (323 corrected); pipelined = the same, identical** (11 min to simulate). Generated Verilog in the shell (xsim, 3 runs, random pauses): 78/78 records, every field (7 corrected). `matlab/beamform/check_vs_compare.py`.
+- P&R shell + core at 300 MHz: **met, +0.14 ns** (was +0.53), **24.9k LUTs (1.9%, was 12.2k)**, 15.2k registers, 8 DSPs. Worst paths: reset/enable fan-out wiring.
+- Wrapper: record words 13 = fix mask, 14 = fixed. Host: new columns, `--check` compares them too; parse/check tested offline with a buffer built from compare.py's csv.
+- Next: build on hft06 (`server/run.sh hw`), card == software on hft03 (084120), then the whole morning again.

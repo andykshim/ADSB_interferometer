@@ -1,4 +1,4 @@
-function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass] = ...
+function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass, rec_fix, rec_fixed] = ...
     adsb_beamform_hdl(i1, q1, i2, q2, thr)
 %ADSB_BEAMFORM_HDL  Integer (HDL-ready) ADS-B decoder with 4-shift beamforming. One sample per call. NOT pipelined:
 %   this is the functional reference for the pipelined version.
@@ -14,6 +14,10 @@ function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, r
 %   - 6 start-time lanes x 5 groups = 30 decoders. The first one that passes (lane order, then group order) is reported.
 %   - rec_pass has one bit per decoder: bit 5*(lane-1) + (shift-1) = 1 if that decoder passed. A message was found without
 %     beamforming if any group 5 bit is set, and with beamforming if any group 1-4 bit is set.
+%   - 1-bit error correction: a decoder whose DF reads 17/18 but whose CRC remainder is not 0 is "fixable" if the
+%     remainder equals that of a single wrong bit at position 6..112 (syn_rom; the DF bits are never changed).
+%     rec_fix = mask of fixable decoders (same bit numbering as rec_pass). The reported message is the first exact pass;
+%     if there is none, the first fixable decoder, with its bit flipped, and rec_fixed = true.
 %   Bit widths needed: strength <= 11*4096 = 45056 (16 bits unsigned); half-bit energy <= 12*45056 = 540672 (20 bits).
 
 NS       = 5;                               % groups: 4 phase shifts + the simple sum
@@ -24,6 +28,7 @@ LANE_END = uint16(289);
 CRC_POLY = uint32(16774153);                % 0xFFF409
 MASK24   = uint32(16777215);                % 0xFFFFFF
 [HOFF, W] = coder.const(@lane_rom, LANE_OFF);
+SYN = coder.const(syn_rom());
 
 persistent active r p q gap n onset acc_re acc_im p1 p2 np
 persistent cur eA eB crc bits
@@ -38,6 +43,7 @@ end
 
 rec_valid = false; rec_onset = uint32(0); rec_lane = uint8(0); rec_shift = uint8(0); rec_bits = false(112, 1);
 rec_re = int64(0); rec_im = int64(0); rec_p1 = uint32(0); rec_p2 = uint32(0); rec_np = uint16(0); rec_pass = uint32(0);
+rec_fix = uint32(0); rec_fixed = false;
 
 a1 = int32(i1); b1 = int32(q1); a2 = int32(i2); b2 = int32(q2);
 m   = strength(a1, b1) + strength(a2, b2);
@@ -102,17 +108,31 @@ if active
     if gap > GAP_MAX
         active = false;
     elseif r == LANE_END
+        fj = uint8(0); fk = uint8(0); fpos = 0;           % first fixable decoder and its wrong bit
         for j = 1:NL
             for k = 1:NS
                 df = uint8(bits(1, k, j)) * 16 + uint8(bits(2, k, j)) * 8 + uint8(bits(3, k, j)) * 4 + ...
                      uint8(bits(4, k, j)) * 2 + uint8(bits(5, k, j));
-                if cur(j) >= 112 && crc(k, j) == 0 && (df == 17 || df == 18)
-                    rec_pass = bitset(rec_pass, NS * (j - 1) + k);
-                    if ~rec_valid
-                        rec_valid = true; rec_lane = uint8(j); rec_shift = uint8(k); rec_bits = bits(:, k, j);
+                if cur(j) >= 112 && (df == 17 || df == 18)
+                    if crc(k, j) == 0
+                        rec_pass = bitset(rec_pass, NS * (j - 1) + k);
+                        if ~rec_valid
+                            rec_valid = true; rec_lane = uint8(j); rec_shift = uint8(k); rec_bits = bits(:, k, j);
+                        end
+                    else
+                        for i = 6:112
+                            if crc(k, j) == SYN(i)
+                                rec_fix = bitset(rec_fix, NS * (j - 1) + k);
+                                if fj == 0, fj = uint8(j); fk = uint8(k); fpos = i; end
+                            end
+                        end
                     end
                 end
             end
+        end
+        if ~rec_valid && fj > 0
+            rec_valid = true; rec_fixed = true; rec_lane = fj; rec_shift = fk;
+            rec_bits = bits(:, fk, fj); rec_bits(fpos) = ~rec_bits(fpos);
         end
         rec_onset = onset; rec_re = acc_re; rec_im = acc_im;
         rec_p1 = p1; rec_p2 = p2; rec_np = np;

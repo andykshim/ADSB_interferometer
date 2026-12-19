@@ -17,7 +17,7 @@ import pandas as pd
 FS = 2.4e6
 MAX_RECORDS = 1_000_000                                  # 64 MB; a 104 s recording gives about 25,000
 RECORD = np.dtype([("onset", "<u4"), ("lane", "u1"), ("group", "u1"), ("n_pulse", "<u2"), ("msg", "u1", 14), ("pad", "u1", 2),
-                   ("acc_re", "<i8"), ("acc_im", "<i8"), ("p1", "<u4"), ("p2", "<u4"), ("pass", "<u4"), ("spare", "<u4", 2), ("type", "<u4")])
+                   ("acc_re", "<i8"), ("acc_im", "<i8"), ("p1", "<u4"), ("p2", "<u4"), ("pass", "<u4"), ("fix", "<u4"), ("fixed", "<u4"), ("type", "<u4")])
 BASE_BITS = sum(1 << (5 * j + 4) for j in range(6))      # pass mask bits of the simple sum (no beamforming)
 
 
@@ -47,18 +47,20 @@ def parse(buf, n_samples):
     r = r[1:1 + stored]
     if not (r["type"] == 1).all():
         raise RuntimeError("a record has the wrong type")
-    t = pd.DataFrame({k: r[k].astype(np.int64) for k in ("onset", "lane", "group", "n_pulse", "acc_re", "acc_im", "p1", "p2", "pass")})
+    t = pd.DataFrame({k: r[k].astype(np.int64) for k in ("onset", "lane", "group", "n_pulse", "acc_re", "acc_im", "p1", "p2", "pass", "fix", "fixed")})
     t.insert(3, "hex", [m.tobytes().hex().upper() for m in r["msg"]])
     t["base"] = ((t["pass"] & BASE_BITS) != 0).astype(int)
     t["beam"] = ((t["pass"] & ~BASE_BITS) != 0).astype(int)
+    t["base_fix"] = (((t["pass"] | t["fix"]) & BASE_BITS) != 0).astype(int)      # with 1-bit error correction
+    t["beam_fix"] = (((t["pass"] | t["fix"]) & ~BASE_BITS) != 0).astype(int)
     t["phase_deg"] = np.degrees(np.arctan2(t.acc_im.astype(float), t.acc_re.astype(float)))
     return t
 
 
 def check(t, csv):
     ref = pd.read_csv(csv, dtype={"hex": str})
-    k = ["onset", "lane", "group", "hex", "n_pulse", "pass", "base", "beam"]
-    ref = ref[ref["pass"] > 0][k].reset_index(drop=True)
+    k = ["onset", "lane", "group", "hex", "n_pulse", "pass", "fix", "fixed", "base", "beam", "base_fix", "beam_fix"]
+    ref = ref[(ref["pass"] > 0) | (ref["fix"] > 0)][k].reset_index(drop=True)
     same = len(ref) == len(t) and (ref.values == t[k].values).all()
     print(f"  check against software: {len(t)} vs {len(ref)} messages -> {'IDENTICAL' if same else 'DIFFERENT'}")
     return same
@@ -102,7 +104,7 @@ def main():
     p.add_argument("--seconds", type=float); p.add_argument("--check"); p.add_argument("--device", type=int, default=0)
     a = p.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
-    card, ok, base, beam = Card(a.xclbin, a.device), True, 0, 0
+    card, ok, base, beam, base_f, beam_f = Card(a.xclbin, a.device), True, 0, 0, 0, 0
     for f in a.rx1:
         chunk = os.path.basename(f).split("_")[1][9:15]
         x1, x2 = (np.memmap(g, "<i2", "r") for g in (f, f.replace("_rx1", "_rx2")))
@@ -114,12 +116,13 @@ def main():
         buf, t_copy, t_run = card.run(x1, x2, thr)
         t = parse(buf, n)
         t.to_csv(os.path.join(a.out_dir, chunk + ".csv"), index=False)
-        base, beam = base + t.base.sum(), beam + t.beam.sum()
+        base, beam, base_f, beam_f = base + t.base.sum(), beam + t.beam.sum(), base_f + t.base_fix.sum(), beam_f + t.beam_fix.sum()
         print(f"{chunk}: {n / FS:.1f} s, threshold {thr}, baseline {t.base.sum()}, beamforming {t.beam.sum()}, "
-              f"copy {t_copy:.2f} s, card {t_run:.3f} s = {n / FS / t_run:.0f}x real time", flush=True)
+              f"with 1-bit correction {t.base_fix.sum()} / {t.beam_fix.sum()}, copy {t_copy:.2f} s, card {t_run:.3f} s = {n / FS / t_run:.0f}x real time", flush=True)
         if a.check:
             ok &= check(t, os.path.join(a.check, chunk + ".csv"))
-    print(f"total: baseline {base}, beamforming {beam}, gain {100 * (beam / max(base, 1) - 1):+.1f}%")
+    print(f"total: baseline {base}, beamforming {beam}, gain {100 * (beam / max(base, 1) - 1):+.1f}% | with 1-bit correction: "
+          f"baseline {base_f}, beamforming {beam_f}, gain {100 * (beam_f / max(base_f, 1) - 1):+.1f}%")
     sys.exit(not ok)
 
 

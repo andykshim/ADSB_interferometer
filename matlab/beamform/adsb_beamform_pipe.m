@@ -1,4 +1,4 @@
-function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass] = ...
+function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, rec_p1, rec_p2, rec_np, rec_pass, rec_fix, rec_fixed] = ...
     adsb_beamform_pipe(i1, q1, i2, q2, thr)
 %ADSB_BEAMFORM_PIPE  Pipelined version of adsb_beamform_hdl.m: same records, a fixed number of clocks later.
 %   Still one sample per clock. Each persistent variable named xN_* is the register bank after stage N. The stages are
@@ -11,10 +11,13 @@ function [rec_valid, rec_onset, rec_lane, rec_shift, rec_bits, rec_re, rec_im, r
 %    5 threshold compare                11 running difference D (feedback loop: one add)
 %    6 burst control (feedback loop)    12 bit = D > 0
 %      + phase accumulators one later   13 CRC and message shift register (feedback loop)
-%                                       14 pass flags, 15 pick first pass, 16 output record
+%                                       14 pass flags; remainder vs the 1-bit error table (syn_rom)
+%                                       14b fixable flag and wrong-bit position, 15 pick first pass (else first fixable)
+%                                       16 output record (flip the wrong bit of a fixed message)
 %   Simplifications vs the reference (same results): one signed accumulator D = eA - eB instead of two; bits enter a
 %   shift register, so no indexed write and no clearing; the first bit of a message restarts the CRC.
-%   Groups 1-4 = phase shifts, group 5 = simple sum (baseline); rec_pass = which decoders passed (see adsb_beamform_hdl.m).
+%   Groups 1-4 = phase shifts, group 5 = simple sum (baseline); rec_pass = which decoders passed, rec_fix = which were
+%   fixable, rec_fixed = the reported message was corrected (see adsb_beamform_hdl.m).
 %   Fixed-point types wrap and are sized so that nothing overflows.
 
 NS       = 5;                               % groups: 4 phase shifts + the simple sum
@@ -23,6 +26,8 @@ NL       = numel(LANE_OFF);
 [HOFF, W] = coder.const(@lane_rom, LANE_OFF);
 F = fimath('RoundingMethod', 'Floor', 'OverflowAction', 'Wrap', 'ProductMode', 'FullPrecision', 'SumMode', 'FullPrecision');
 POLY = fi(16774153, 0, 24, 0, F);           % 0xFFF409
+SYN  = coder.const(syn_rom());              % remainder of a single wrong bit at each position
+NF   = 107;                                 % positions 6..112 can be fixed (never the DF bits)
 
 persistent x1_re x1_im x1_a1 x1_b1 x1_a2 x1_b2 x1_v
 persistent x2_mx x2_mn x2_p x2_v
@@ -39,9 +44,10 @@ persistent x10_x x10_pa x10_pb x10_nb x10_st x10_first x10_end
 persistent D x11_df x11_st x11_first x11_end
 persistent x12_bit x12_st x12_first x12_end
 persistent crc bits x13_end
-persistent x14_pass x14_end
-persistent x15_any x15_j x15_k x15_mask x15_end
-persistent o_v o_j o_k o_mask o_bits
+persistent x14_pass x14_hit x14_end
+persistent x14b_pass x14b_fix x14b_pos x14b_end
+persistent x15_any x15_j x15_k x15_mask x15_fmask x15_fixed x15_pos x15_end
+persistent o_v o_j o_k o_mask o_fmask o_fixed o_bits
 if isempty(active)
     x1_re = fi(zeros(1, 6), 1, 14, 0, F); x1_im = fi(zeros(1, 6), 1, 14, 0, F);
     x1_a1 = fi(0, 1, 12, 0, F); x1_b1 = fi(0, 1, 12, 0, F); x1_a2 = fi(0, 1, 12, 0, F); x1_b2 = fi(0, 1, 12, 0, F); x1_v = false;
@@ -65,40 +71,73 @@ if isempty(active)
     D = fi(zeros(NS, NL), 1, 22, 0, F); x11_df = D; x11_st = false(1, NL); x11_first = false(1, NL); x11_end = false;
     x12_bit = false(NS, NL); x12_st = false(1, NL); x12_first = false(1, NL); x12_end = false;
     crc = fi(zeros(NS, NL), 0, 24, 0, F); bits = false(112, NS, NL); x13_end = false;
-    x14_pass = false(NS, NL); x14_end = false;
-    x15_any = false; x15_j = uint8(1); x15_k = uint8(1); x15_mask = fi(0, 0, 30, 0, F); x15_end = false;
-    o_v = false; o_j = x15_j; o_k = x15_k; o_mask = x15_mask; o_bits = false(112, 1);
+    x14_pass = false(NS, NL); x14_hit = false(NF, NS, NL); x14_end = false;
+    x14b_pass = false(NS, NL); x14b_fix = false(NS, NL); x14b_pos = zeros(NS, NL, 'uint8'); x14b_end = false;
+    x15_any = false; x15_j = uint8(1); x15_k = uint8(1); x15_mask = fi(0, 0, 30, 0, F); x15_fmask = x15_mask;
+    x15_fixed = false; x15_pos = uint8(0); x15_end = false;
+    o_v = false; o_j = x15_j; o_k = x15_k; o_mask = x15_mask; o_fmask = x15_mask; o_fixed = false; o_bits = false(112, 1);
 end
 
 % ---- outputs come straight from registers
 rec_valid = o_v; rec_lane = o_j; rec_shift = o_k; rec_bits = o_bits;
 rec_onset = uint32(s_onset); rec_re = int64(s_re); rec_im = int64(s_im);
 rec_p1 = uint32(s_p1); rec_p2 = uint32(s_p2); rec_np = uint16(s_np); rec_pass = uint32(o_mask);
+rec_fix = uint32(o_fmask); rec_fixed = o_fixed;
 
 % ---- 16: select the winning message (bits stay still: the next burst stores its first bit >= 16 clocks later)
-o_v = x15_end && x15_any; o_j(:) = x15_j; o_k(:) = x15_k; o_mask(:) = x15_mask;
+o_v = x15_end && x15_any; o_j(:) = x15_j; o_k(:) = x15_k; o_mask(:) = x15_mask; o_fmask(:) = x15_fmask; o_fixed = x15_fixed;
 sel = false(112, 1);
 for j = 1:NL
     for k = 1:NS
         if x15_j == j && x15_k == k, sel = bits(:, k, j); end
     end
 end
+for i = 6:112                                % flip the wrong bit (x15_pos = 0 when nothing is fixed)
+    sel(i) = sel(i) ~= (x15_pos == i);
+end
 o_bits = sel;
 
-% ---- 15: first passing decoder, in lane then shift order
-x15_any = false; x15_j(:) = 1; x15_k(:) = 1; x15_mask(:) = 0;
+% ---- 15: first passing decoder, in lane then shift order; if none passed, the first fixable one
+x15_any = false; x15_j(:) = 1; x15_k(:) = 1; x15_mask(:) = 0; x15_fmask(:) = 0; x15_fixed = false; x15_pos = uint8(0);
 for j = NL:-1:1
     for k = NS:-1:1
-        if x14_pass(k, j), x15_any = true; x15_j(:) = j; x15_k(:) = k; x15_mask = bitset(x15_mask, NS * (j - 1) + k); end
+        if x14b_fix(k, j)
+            x15_any = true; x15_j(:) = j; x15_k(:) = k; x15_fixed = true; x15_pos = x14b_pos(k, j);
+            x15_fmask = bitset(x15_fmask, NS * (j - 1) + k);
+        end
     end
 end
-x15_end = x14_end;
+for j = NL:-1:1
+    for k = NS:-1:1
+        if x14b_pass(k, j)
+            x15_any = true; x15_j(:) = j; x15_k(:) = k; x15_fixed = false; x15_pos = uint8(0);
+            x15_mask = bitset(x15_mask, NS * (j - 1) + k);
+        end
+    end
+end
+x15_end = x14b_end;
+
+% ---- 14b: fixable = the remainder matched one table entry; its position, by OR-ing (at most one entry matches)
+for j = 1:NL
+    for k = 1:NS
+        f = false; pos = uint8(0);
+        for i = 1:NF
+            f = f || x14_hit(i, k, j);
+            if x14_hit(i, k, j), pos = bitor(pos, uint8(i + 5)); end
+        end
+        x14b_fix(k, j) = f; x14b_pos(k, j) = pos;
+    end
+end
+x14b_pass = x14_pass; x14b_end = x14_end;
 
 % ---- 14: pass = CRC remainder 0 and DF 17 (10001) or 18 (10010)
 for j = 1:NL
     for k = 1:NS
         df = bits(1, k, j) && ~bits(2, k, j) && ~bits(3, k, j) && (bits(4, k, j) ~= bits(5, k, j));
         x14_pass(k, j) = df && crc(k, j) == 0;
+        for i = 1:NF
+            x14_hit(i, k, j) = df && crc(k, j) == fi(SYN(i + 5), 0, 24, 0, F);
+        end
     end
 end
 x14_end = x13_end;

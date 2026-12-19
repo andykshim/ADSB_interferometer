@@ -22,7 +22,7 @@ HBM rx2 ─┘   (C++, HLS)                   (Verilog + core)                  
 
 Tools run on Windows: copy the files to a folder on C: first.
 
-**Swapping the core** needs no changes here if its ports stay the same and its latency stays under 32 clocks (`FLUSH_N`).
+**Swapping the core** needs no changes here if its ports stay the same and its latency stays under 32 clocks (`FLUSH_N`; 17 now). Record words 13–14 (fix mask, fixed flag) were added with the 1-bit correction.
 
 The host program is in `../host/`.
 
