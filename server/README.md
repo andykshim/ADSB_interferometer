@@ -7,14 +7,15 @@ never commit or push: you do that by hand after looking at what was collected.
 ```bash
 git clone https://github.com/andykshim/ADSB_interferometer.git ~/IE497
 ```
+(Any folder name works; the commands below assume `~/IE497`.)
 
 **Build** (inside `tmux`, so it survives a dropped session)
 ```bash
 cd ~/IE497 && git pull
 tmux new -s build
-./server/run.sh hw_emu        # emulation: ~1 hour
+./server/run.sh hw_emu        # emulation: ~4 min
 # Ctrl-b c   (new tmux window)
-./server/run.sh hw            # card build: several hours
+./server/run.sh hw            # card build: ~40 min
 # Ctrl-b d   (detach; reattach later with: tmux attach -t build)
 ```
 Check progress: `cat ~/IE497/build/*/STATUS`. When a build ends, its logs are copied to `server_logs/<target>/<date_time>/`

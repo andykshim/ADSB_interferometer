@@ -42,7 +42,8 @@ about half the headline number. Report both.
 ## Examples
 - `example_A53DB2.png`: baseline gets 3 of 112 bits wrong, 90° shift gets all right, and neither antenna alone decodes it.
 - **A53DB2 in recording 094350: 78 messages with beamforming, 0 with the baseline.** Antenna 1 is ~10 dB stronger than antenna 2 here, and
-  antenna 1 alone also decodes 59. Why the baseline never succeeds isn't understood yet.
+  antenna 1 alone also decodes 59. Cause: it is on the ground and antenna 2 receives mostly echoes (`DIARY.md`, 2026-12-18;
+  `REPORT.md` section 4.6).
 
 ## Limits
 One morning, one location. Software only so far: the U55C run has to give the same csv files.

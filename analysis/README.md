@@ -1,6 +1,6 @@
 # analysis/
 
-Python software reference for the ADS-B beamforming project (see ../ARCHITECTURE.md).
+Python software reference for the ADS-B beamforming project (see ../REPORT.md).
 
 | Folder | What's in it |
 |---|---|

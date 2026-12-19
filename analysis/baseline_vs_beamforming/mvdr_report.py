@@ -36,4 +36,4 @@ print(f"\nmvdr gave a valid message that no fixed shift gave in the same burst: 
 print("\nantenna correlation, all detected bursts (decoded or not):")
 for a, b in ((0, .3), (.3, .5), (.5, .7), (.7, .9), (.9, 1.01)):
     print(f"  {a:.1f}-{min(b, 1):.1f}: {np.mean((corr >= a) & (corr < b)):6.1%}")
-print("decoded bursts:", " ".join(f"{np.mean((t["corr"] >= a) & (t["corr"] < b)):.1%}" for a, b in ((0, .3), (.3, .5), (.5, .7), (.7, .9), (.9, 1.01))))
+print("decoded bursts:", " ".join(f"{np.mean((t['corr'] >= a) & (t['corr'] < b)):.1%}" for a, b in ((0, .3), (.3, .5), (.5, .7), (.7, .9), (.9, 1.01))))

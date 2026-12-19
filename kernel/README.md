@@ -26,4 +26,4 @@ Tools run on Windows: copy the files to a folder on C: first.
 
 The host program is in `../host/`.
 
-**Not done:** the `v++` link and hardware emulation (Linux server), anything on a real card.
+**Done:** `v++` link and hardware emulation on hft06 (`server/`), card runs on hft03 (`../host/`): card == software, also with the 1-bit correction.
